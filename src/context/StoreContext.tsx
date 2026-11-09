@@ -81,6 +81,7 @@ interface CompleteSaleArgs {
   paymentMethod: 'cash' | 'card' | 'cod' | 'transfer';
   notes?: string;
   createdBy?: string;
+  orderDate?: string; // Optional back-date support (ISO or parseable date string)
 }
 
 interface ReceiveStockArgs {
@@ -176,6 +177,7 @@ interface StoreContextType {
 
   // Orders & Transactions Management (Admin editable with auto-deduct / real-time stock sync)
   updateOrder: (updatedOrder: Order) => { success: boolean; error?: string };
+  adjustOrderDate: (orderId: string, newDateIso: string) => { success: boolean; error?: string };
   deleteOrder: (orderId: string, restoreStock?: boolean) => { success: boolean; error?: string };
   updateTransaction: (updatedTx: InventoryTransaction) => { success: boolean; error?: string };
   deleteTransaction: (transactionId: string) => { success: boolean; error?: string };
@@ -2076,6 +2078,10 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
     const orderId = `ORD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const nowIso = new Date().toISOString();
+    const effectiveDate =
+      args.orderDate && !isNaN(new Date(args.orderDate).getTime())
+        ? new Date(args.orderDate).toISOString()
+        : nowIso;
 
     let orderSubtotal = 0;
     let orderCost = 0;
@@ -2115,7 +2121,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       CustomerName: customerName || 'Walk-in Customer',
       CustomerPhone: customerPhone,
       CustomerAddress: customerAddress,
-      OrderDate: nowIso,
+      OrderDate: effectiveDate,
       Status: 'completed',
       Subtotal: orderSubtotal,
       Discount: finalDiscount,
@@ -2176,7 +2182,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       // Generate OUT Inventory Transaction
       const tx: InventoryTransaction = {
         TransactionID: `TX-SALE-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        TransactionDate: nowIso,
+        TransactionDate: effectiveDate,
         TransactionType: 'Customer Sale',
         VariantID: item.VariantID,
         ProductCode: item.ProductCode,
@@ -2415,6 +2421,24 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       });
     }
 
+    // Synchronize transaction dates if order date was adjusted / back-dated
+    if (existing.OrderDate !== finalOrder.OrderDate) {
+      setTransactions((prev) => {
+        const next = prev.map((t) => {
+          if (t.ReferenceID === finalOrder.OrderID) {
+            const updatedTx = { ...t, TransactionDate: finalOrder.OrderDate };
+            saveTransactionToFirestore(updatedTx).catch(console.error);
+            return updatedTx;
+          }
+          return t;
+        });
+        try {
+          localStorage.setItem('gds_cached_transactions', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    }
+
     setOrders((prev) => {
       const next = prev.map((o) => (o.OrderID === finalOrder.OrderID ? finalOrder : o));
       try {
@@ -2430,6 +2454,23 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     saveOrderToFirestore(finalOrder).catch(console.error);
     showToast(`Order #${finalOrder.OrderID} updated and inventory stock synchronized!`);
     return { success: true };
+  };
+
+  // Adjust Order Selling Date (supports back-dating past orders & transactions)
+  const adjustOrderDate = (orderId: string, newDateIso: string): { success: boolean; error?: string } => {
+    const existing = orders.find((o) => o.OrderID === orderId);
+    if (!existing) {
+      return { success: false, error: 'Order not found' };
+    }
+    const parsed = new Date(newDateIso);
+    if (isNaN(parsed.getTime())) {
+      return { success: false, error: 'Invalid date/time provided' };
+    }
+    const finalDate = parsed.toISOString();
+    return updateOrder({
+      ...existing,
+      OrderDate: finalDate,
+    });
   };
 
   // Delete Order (Admin: deletes order and optionally restores stock to inventory)
@@ -3134,6 +3175,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         completeSale,
 
         updateOrder,
+        adjustOrderDate,
         deleteOrder,
         updateTransaction,
         deleteTransaction,

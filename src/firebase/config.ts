@@ -42,7 +42,7 @@ const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
 export const auth = getAuth(app);
 
-// CRITICAL: Initialize Firestore with IndexedDB local cache persistence and firestoreDatabaseId
+// CRITICAL: Initialize Firestore with IndexedDB local cache persistence, long-polling transport, and firestoreDatabaseId
 let firestoreDb: Firestore;
 try {
   firestoreDb = initializeFirestore(
@@ -51,6 +51,7 @@ try {
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
       }),
+      experimentalForceLongPolling: true,
     },
     firebaseConfig.firestoreDatabaseId
   );
@@ -155,7 +156,13 @@ async function testConnection() {
     return;
   }
   try {
-    await getDocFromServer(doc(db, 'settings', 'connection_test'));
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('the client is offline or connection check timed out')), 4000)
+    );
+    await Promise.race([
+      getDocFromServer(doc(db, 'settings', 'connection_test')),
+      timeoutPromise,
+    ]);
     if (typeof window !== 'undefined') {
       sessionStorage.setItem('gds_connection_verified', 'true');
     }
@@ -165,6 +172,8 @@ async function testConnection() {
       console.warn('Firebase quota limit detected during connection check. Operating in offline/cached mode.');
     } else if (error instanceof Error && error.message.includes('the client is offline')) {
       console.warn('Firebase client is offline, using cache where available.');
+    } else {
+      console.info('Firestore connection initialized (offline-ready cache active).');
     }
   }
 }

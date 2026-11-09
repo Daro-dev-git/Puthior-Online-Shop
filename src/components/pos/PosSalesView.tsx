@@ -23,6 +23,7 @@ import {
   Palette,
   X,
   Tag,
+  Calendar,
 } from 'lucide-react';
 
 export const PosSalesView: React.FC = () => {
@@ -101,6 +102,7 @@ export const PosSalesView: React.FC = () => {
   const [discount, setDiscount] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'cod' | 'transfer'>('cash');
   const [orderNotes, setOrderNotes] = useState<string>('');
+  const [saleDate, setSaleDate] = useState<string>('');
 
   // Filtered product codes list - ordered by Product Code
   const filteredProductList = useMemo(() => {
@@ -498,6 +500,7 @@ export const PosSalesView: React.FC = () => {
       discount: discount || 0,
       paymentMethod,
       notes: orderNotes.trim() || undefined,
+      orderDate: saleDate && !isNaN(new Date(saleDate).getTime()) ? new Date(saleDate).toISOString() : undefined,
     });
 
     if (result.success) {
@@ -507,6 +510,7 @@ export const PosSalesView: React.FC = () => {
       setCustomerId('');
       setCustomerName('Walk-in Customer');
       setCustomerPhone('');
+      setSaleDate('');
     }
   };
 
@@ -1081,6 +1085,47 @@ export const PosSalesView: React.FC = () => {
                     onChange={(e) => setCustomerName(e.target.value)}
                     className="w-full px-2 py-1.5 bg-stone-50 border border-stone-200 rounded text-xs"
                   />
+                </div>
+              </div>
+
+              {/* Sale Date (Back-date Option) */}
+              <div className="p-2 bg-amber-50/60 rounded-lg border border-amber-200/70 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-bold text-amber-900 flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Sale Date (Back-date Option)</span>
+                  </label>
+                  {saleDate ? (
+                    <button
+                      type="button"
+                      onClick={() => setSaleDate('')}
+                      className="text-[10px] text-amber-800 hover:text-rose-600 font-semibold cursor-pointer underline"
+                    >
+                      Reset (Today)
+                    </button>
+                  ) : (
+                    <span className="text-[10px] text-amber-700 font-medium">Defaults to Current Time</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="datetime-local"
+                    value={saleDate}
+                    onChange={(e) => setSaleDate(e.target.value)}
+                    className="flex-1 px-2 py-1 bg-white border border-amber-300 rounded text-xs font-mono-numbers"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const yest = new Date(Date.now() - 24 * 60 * 60 * 1000);
+                      const pad = (n: number) => String(n).padStart(2, '0');
+                      setSaleDate(`${yest.getFullYear()}-${pad(yest.getMonth() + 1)}-${pad(yest.getDate())}T${pad(yest.getHours())}:${pad(yest.getMinutes())}`);
+                    }}
+                    className="px-2 py-1 text-[10px] font-semibold bg-white hover:bg-amber-100 text-stone-700 border border-amber-300 rounded cursor-pointer transition-colors whitespace-nowrap"
+                    title="Set to Yesterday"
+                  >
+                    Yesterday
+                  </button>
                 </div>
               </div>
 

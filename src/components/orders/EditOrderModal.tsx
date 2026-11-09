@@ -18,12 +18,25 @@ import {
   Loader2,
   CheckCircle2,
   AlertTriangle,
+  Calendar,
 } from 'lucide-react';
 
 interface EditOrderModalProps {
   order: Order;
   onClose: () => void;
 }
+
+const formatForDateTimeLocal = (isoString?: string) => {
+  if (!isoString) return '';
+  try {
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  } catch {
+    return '';
+  }
+};
 
 export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose }) => {
   const {
@@ -40,6 +53,7 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose }
   const [customerName, setCustomerName] = useState(order.CustomerName || 'Walk-in Customer');
   const [customerPhone, setCustomerPhone] = useState(order.CustomerPhone || '');
   const [customerAddress, setCustomerAddress] = useState(order.CustomerAddress || '');
+  const [orderDate, setOrderDate] = useState<string>(() => formatForDateTimeLocal(order.OrderDate));
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'cod' | 'transfer'>(
     order.PaymentMethod || 'cash'
   );
@@ -208,8 +222,14 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose }
 
     setIsSaving(true);
 
+    const finalDate =
+      orderDate && !isNaN(new Date(orderDate).getTime())
+        ? new Date(orderDate).toISOString()
+        : order.OrderDate;
+
     const updatedOrder: Order = {
       ...order,
+      OrderDate: finalDate,
       CustomerName: customerName.trim() || 'Walk-in Customer',
       CustomerPhone: customerPhone.trim() || undefined,
       CustomerAddress: customerAddress.trim() || undefined,
@@ -366,6 +386,46 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose }
                   placeholder="Street, City, Unit..."
                   className="w-full px-2.5 py-1.5 bg-white border border-stone-300 rounded-lg focus:ring-1 focus:ring-rose-500"
                 />
+              </div>
+
+              {/* Back-date Selling Date Adjustment */}
+              <div className="sm:col-span-3 p-2.5 bg-amber-50/70 rounded-xl border border-amber-200/80 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Selling Date & Time (Back-date Adjustment)</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setOrderDate(formatForDateTimeLocal(new Date().toISOString()))}
+                      className="px-2 py-0.5 text-[10px] font-semibold bg-white text-stone-700 hover:bg-amber-100 border border-amber-300 rounded transition-colors cursor-pointer"
+                    >
+                      Set to Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const yest = new Date(Date.now() - 24 * 60 * 60 * 1000);
+                        setOrderDate(formatForDateTimeLocal(yest.toISOString()));
+                      }}
+                      className="px-2 py-0.5 text-[10px] font-semibold bg-white text-stone-700 hover:bg-amber-100 border border-amber-300 rounded transition-colors cursor-pointer"
+                    >
+                      Yesterday
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="datetime-local"
+                    value={orderDate}
+                    onChange={(e) => setOrderDate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg focus:ring-1 focus:ring-amber-500 font-mono-numbers text-xs"
+                  />
+                </div>
+                <p className="text-[10px] text-amber-800">
+                  Changing this date adjusts the order and inventory transaction timestamps. Daily sales calculations and 30-day trends will immediately align to this back-date.
+                </p>
               </div>
             </div>
           </div>

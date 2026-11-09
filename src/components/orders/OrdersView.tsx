@@ -877,15 +877,14 @@ export const OrdersView: React.FC = () => {
                                 <Printer className="w-3.5 h-3.5 text-rose-600" />
                                 <span>Receipt</span>
                               </button>
-                              {isAdmin && (
-                                <button
-                                  onClick={() => setEditingOrder(order)}
-                                  className="p-1 text-stone-500 hover:text-rose-600 hover:bg-rose-50 border border-stone-200 rounded-md cursor-pointer transition-colors"
-                                  title="Edit Order"
-                                >
-                                  <Edit2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                              <button
+                                onClick={() => setEditingOrder(order)}
+                                className="px-2 py-1 text-xs font-semibold text-stone-700 hover:text-amber-700 hover:bg-amber-50 border border-stone-200 rounded-md shadow-2xs inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                title="Edit Items & Adjust Selling Date (Back-date)"
+                              >
+                                <Edit2 className="w-3.5 h-3.5 text-amber-600" />
+                                <span className="hidden sm:inline">Edit / Date</span>
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -895,16 +894,27 @@ export const OrdersView: React.FC = () => {
                           <tr className="bg-stone-50/90 border-b border-stone-200">
                             <td colSpan={13} className="p-4 pl-12">
                               <div className="bg-white rounded-xl border border-stone-200 p-4 shadow-xs space-y-3 animate-fadeIn">
-                                <div className="flex items-center justify-between pb-2 border-b border-stone-100">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-stone-100">
                                   <div className="flex items-center gap-2">
                                     <ShoppingBag className="w-4 h-4 text-rose-600" />
                                     <span className="font-bold text-xs text-stone-900">
                                       Order Line Items ({order.Items?.length || 0} distinct SKUs)
                                     </span>
                                   </div>
-                                  <div className="text-[11px] text-stone-500">
-                                    Cashier / Created By: <strong>{order.CreatedBy || 'Store Staff'}</strong>
-                                    {order.Notes && <span> · Note: "{order.Notes}"</span>}
+                                  <div className="flex items-center gap-3">
+                                    <div className="text-[11px] text-stone-500">
+                                      Cashier: <strong>{order.CreatedBy || 'Store Staff'}</strong>
+                                      {order.Notes && <span> · Note: "{order.Notes}"</span>}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingOrder(order)}
+                                      className="px-2.5 py-1 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-md shadow-2xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                                      title="Edit line items, adjust selling date (back-date), or update customer info"
+                                    >
+                                      <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                                      <span>Adjust Date & Edit Items</span>
+                                    </button>
                                   </div>
                                 </div>
 
