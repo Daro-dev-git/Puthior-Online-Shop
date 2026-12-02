@@ -34,7 +34,7 @@ interface EditableVariant extends Omit<ProductVariant, 'ActualPrice' | 'SellingP
 }
 
 export const EditProductModal: React.FC<EditProductModalProps> = ({ productId, onClose }) => {
-  const { products, dressTypes, updateProduct, deleteProduct, deleteVariantFromProduct, showToast, isAdmin } = useStore();
+  const { products, dressTypes, getDressTypeName, updateProduct, deleteProduct, deleteVariantFromProduct, showToast, isAdmin } = useStore();
   const product = products.find((p) => p.ProductID === productId);
 
   // Form states
@@ -406,6 +406,9 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({ productId, o
                 onChange={(e) => setDressTypeId(e.target.value)}
                 className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-lg text-xs focus:bg-white focus:ring-2 focus:ring-rose-500 text-stone-800 cursor-pointer"
               >
+                {dressTypeId && !dressTypes.some((dt) => dt.DressTypeID === dressTypeId) && (
+                  <option value={dressTypeId}>{getDressTypeName(dressTypeId)}</option>
+                )}
                 {dressTypes.map((dt) => (
                   <option key={dt.DressTypeID} value={dt.DressTypeID}>
                     {dt.Name}

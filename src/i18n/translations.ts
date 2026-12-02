@@ -106,6 +106,30 @@ export const translations = {
     items: 'items',
     units: 'units',
     pcs: 'pcs',
+
+    // Product Category Analytics & Reports
+    product_category: 'Product Category',
+    all_categories: 'All Categories',
+    category_analytics: 'Category Analytics',
+    category_breakdown: 'Sales & Profit by Product Category',
+    share_of_revenue: 'Revenue Share',
+    active_models: 'Models',
+
+    // Login & Validation
+    sign_in: 'Sign In',
+    authorized_access: 'Authorized Access',
+    login_subtitle: 'Enter your assigned User Number and Password to access the inventory and sales terminal.',
+    user_number_label: 'User Number / Staff ID',
+    password_label: 'Password',
+    user_number_placeholder: 'User Number (e.g. 1001, 1002, 1003)',
+    password_placeholder: 'Enter password',
+    validating_credentials: 'Validating Credentials...',
+    select_staff_account: 'Quick Select Staff Account:',
+    login_footer_note: 'Multi-staff authorized portal. Account credentials are validated securely with cloud & offline session persistence.',
+    caps_lock_on: 'Caps Lock is ON — passwords are case-sensitive.',
+    err_user_number_required: 'Please enter your assigned User Number or Staff ID.',
+    err_password_required: 'Please enter your password.',
+    err_password_spaces: 'Note: Leading or trailing spaces were detected in your password.',
   },
   km: {
     // App & Brand
@@ -211,6 +235,30 @@ export const translations = {
     items: 'មុខទំនិញ',
     units: 'កំប្លេ/ឯកតា',
     pcs: 'កំប្លេ',
+
+    // Product Category Analytics & Reports
+    product_category: 'ប្រភេទទំនិញ (Category)',
+    all_categories: 'គ្រប់ប្រភេទទាំងអស់',
+    category_analytics: 'ការវិភាគតាមប្រភេទទំនិញ',
+    category_breakdown: 'ការលក់ និងប្រាក់ចំណេញតាមប្រភេទទំនិញ',
+    share_of_revenue: 'ភាគរយចំណូល',
+    active_models: 'ម៉ូតសរុប',
+
+    // Login & Validation
+    sign_in: 'ចូលប្រើប្រព័ន្ធ',
+    authorized_access: 'សម្រាប់បុគ្គលិកមានសិទ្ធិ',
+    login_subtitle: 'សូមបញ្ចូលលេខសម្គាល់បុគ្គលិក និងពាក្យសម្ងាត់របស់អ្នកដើម្បីចូលប្រើប្រព័ន្ធស្តុក និងការលក់។',
+    user_number_label: 'លេខសម្គាល់អ្នកប្រើប្រាស់ / ID បុគ្គលិក',
+    password_label: 'ពាក្យសម្ងាត់',
+    user_number_placeholder: 'លេខសម្គាល់ (ឧ. 1001, 1002, 1003)',
+    password_placeholder: 'បញ្ចូលពាក្យសម្ងាត់',
+    validating_credentials: 'កំពុងផ្ទៀងផ្ទាត់ព័ត៌មាន...',
+    select_staff_account: 'ជ្រើសរើសគណនីបុគ្គលិករហ័ស៖',
+    login_footer_note: 'ប្រព័ន្ធគ្រប់គ្រងសុវត្ថិភាពសម្រាប់បុគ្គលិកហាង។ ការចូលប្រើត្រូវបានផ្ទៀងផ្ទាត់ជាមួយទិន្នន័យ Cloud និង Offline Cache។',
+    caps_lock_on: 'Caps Lock កំពុងបើក — សូមប្រយ័ត្នអក្សរធំ/តូចក្នុងពាក្យសម្ងាត់។',
+    err_user_number_required: 'សូមបញ្ចូលលេខសម្គាល់គណនី ឬឈ្មោះបុគ្គលិក។',
+    err_password_required: 'សូមបញ្ចូលពាក្យសម្ងាត់របស់អ្នក។',
+    err_password_spaces: 'កំណត់សម្គាល់៖ មានដកឃ្លានៅខាងដើម ឬខាងចុងពាក្យសម្ងាត់។',
   },
 };
 

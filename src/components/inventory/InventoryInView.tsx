@@ -35,7 +35,7 @@ export const InventoryInView: React.FC<InventoryInViewProps> = ({
     showToast,
   } = useStore();
 
-  const [productCode, setProductCode] = useState<string>(initialCode || 'GD001');
+  const [productCode, setProductCode] = useState<string>(initialCode || products[0]?.ProductCode || '');
   const [size, setSize] = useState<string>(initialSize || '');
   const [color, setColor] = useState<string>(initialColor || '');
   const [quantity, setQuantity] = useState<number>(20);
@@ -46,7 +46,14 @@ export const InventoryInView: React.FC<InventoryInViewProps> = ({
     'Purchase' | 'Stock Received' | 'Customer Return' | 'Adjustment IN'
   >('Stock Received');
   const [notes, setNotes] = useState<string>('Seasonal replenishment stock');
-  const [date, setDate] = useState<string>('2026-10-04');
+  const [date, setDate] = useState<string>(() => new Date().toLocaleDateString('en-CA'));
+
+  // Sync default productCode if selected product does not exist in catalog
+  useEffect(() => {
+    if (products.length > 0 && (!productCode || !products.some((p) => p.ProductCode === productCode))) {
+      setProductCode(products[0].ProductCode);
+    }
+  }, [products, productCode]);
 
   // Available Sizes for selected code
   const availableSizes = useMemo(() => {

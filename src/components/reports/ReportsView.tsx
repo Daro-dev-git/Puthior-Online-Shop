@@ -1,22 +1,13 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useStore } from '../../context/StoreContext';
+import { INITIAL_PRODUCTS } from '../../data/initialData';
 import {
-  BarChart3,
   Calendar,
   Download,
-  TrendingUp,
   DollarSign,
   Package,
-  Layers,
-  Sparkles,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  ShoppingBag,
   CreditCard,
-  Banknote,
-  Receipt,
   X,
-  Filter,
   Search,
   ChevronLeft,
   ChevronRight,
@@ -24,7 +15,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   ArrowUpDown,
+  Tag,
 } from 'lucide-react';
+
+const toLocalDateStr = (d: Date): string => d.toLocaleDateString('en-CA');
 
 interface PaginationBarProps {
   currentPage: number;
@@ -46,14 +40,14 @@ const PaginationBar: React.FC<PaginationBarProps> = ({
   const endItem = pageSize === 'all' ? totalItems : Math.min(currentPage * (pageSize as number), totalItems);
 
   return (
-    <div className="p-3 bg-stone-50 border-t border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-      <div className="flex items-center gap-2 text-stone-600">
+    <div className="p-3 bg-stone-50 dark:bg-stone-900/60 border-t border-stone-200 dark:border-stone-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+      <div className="flex items-center gap-2 text-stone-600 dark:text-stone-400">
         <span>
-          Showing <strong className="text-stone-900">{startItem}</strong> to{' '}
-          <strong className="text-stone-900">{endItem}</strong> of{' '}
-          <strong className="text-stone-900">{totalItems}</strong> items
+          Showing <strong className="text-stone-900 dark:text-stone-100">{startItem}</strong> to{' '}
+          <strong className="text-stone-900 dark:text-stone-100">{endItem}</strong> of{' '}
+          <strong className="text-stone-900 dark:text-stone-100">{totalItems}</strong> items
         </span>
-        <div className="flex items-center gap-1.5 ml-2 border-l border-stone-200 pl-3">
+        <div className="flex items-center gap-1.5 ml-2 border-l border-stone-200 dark:border-stone-700 pl-3">
           <span className="text-stone-400">Rows:</span>
           <select
             value={pageSize}
@@ -62,7 +56,7 @@ const PaginationBar: React.FC<PaginationBarProps> = ({
               onPageSizeChange(val);
               onPageChange(1);
             }}
-            className="bg-white border border-stone-300 rounded px-1.5 py-0.5 text-xs font-semibold cursor-pointer text-stone-700"
+            className="bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-600 rounded px-1.5 py-0.5 text-xs font-semibold cursor-pointer text-stone-700 dark:text-stone-200"
           >
             <option value={10}>10</option>
             <option value={25}>25</option>
@@ -77,18 +71,18 @@ const PaginationBar: React.FC<PaginationBarProps> = ({
           <button
             onClick={() => onPageChange(Math.max(1, currentPage - 1))}
             disabled={currentPage === 1}
-            className="px-2.5 py-1 rounded border border-stone-300 bg-white text-stone-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-stone-50 font-medium cursor-pointer flex items-center gap-1"
+            className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-600 bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-stone-50 dark:hover:bg-stone-700 font-medium cursor-pointer flex items-center gap-1"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
             <span>Prev</span>
           </button>
-          <span className="px-2 text-stone-600 font-semibold font-mono text-xs">
+          <span className="px-2 text-stone-600 dark:text-stone-300 font-semibold font-mono text-xs">
             Page {currentPage} of {totalPages}
           </span>
           <button
             onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
             disabled={currentPage === totalPages}
-            className="px-2.5 py-1 rounded border border-stone-300 bg-white text-stone-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-stone-50 font-medium cursor-pointer flex items-center gap-1"
+            className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-600 bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-stone-50 dark:hover:bg-stone-700 font-medium cursor-pointer flex items-center gap-1"
           >
             <span>Next</span>
             <ChevronRight className="w-3.5 h-3.5" />
@@ -100,20 +94,30 @@ const PaginationBar: React.FC<PaginationBarProps> = ({
 };
 
 export const ReportsView: React.FC = () => {
-  const { orders, transactions, products, isAdmin, getDressTypeName, showToast } = useStore();
+  const { orders, transactions, products, dressTypes, isAdmin, getDressTypeName, showToast, t } = useStore();
 
   const [activeReportTab, setActiveReportTab] = useState<
-    'daily' | 'selling_out' | 'weekly' | 'monthly' | 'sales' | 'profit' | 'bestsellers'
+    'daily' | 'categories' | 'selling_out' | 'weekly' | 'monthly' | 'profit' | 'bestsellers'
   >('daily');
 
-  // Date Filtering (defaults to today, with 1-click Oct 21 preset)
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
-  const localTodayStr = useMemo(() => new Date().toLocaleDateString('en-CA'), []);
-  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  // Guard admin-only Profit tab when role switches to sales_staff
+  useEffect(() => {
+    if (!isAdmin && activeReportTab === 'profit') {
+      setActiveReportTab('daily');
+    }
+  }, [isAdmin, activeReportTab]);
+
+  // Date Filtering (defaults to local calendar today)
+  const utcTodayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const localTodayStr = useMemo(() => toLocalDateStr(new Date()), []);
+  const [selectedDate, setSelectedDate] = useState<string>(localTodayStr);
   const [dateRangeMode, setDateRangeMode] = useState<'single' | 'range'>('single');
-  const [startDate, setStartDate] = useState<string>(todayStr);
-  const [endDate, setEndDate] = useState<string>(todayStr);
+  const [startDate, setStartDate] = useState<string>(localTodayStr);
+  const [endDate, setEndDate] = useState<string>(localTodayStr);
   const [selectedPreset, setSelectedPreset] = useState<string>('today');
+
+  // Product Category Filter (e.g. Dress, ប៊ូរ, Princess Dress, etc.)
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
   // Selling Out & Product Sales Analysis Table Controls
   const [sellingSearch, setSellingSearch] = useState('');
@@ -132,8 +136,57 @@ export const ReportsView: React.FC = () => {
   const [bestsellerPage, setBestsellerPage] = useState(1);
   const [bestsellerPageSize, setBestsellerPageSize] = useState<number | 'all'>(25);
 
+  // ProductCode -> Category Name lookup (live products take precedence, INITIAL_PRODUCTS as historical fallback)
+  const productCategoryNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    INITIAL_PRODUCTS.forEach((p) => {
+      const catName = getDressTypeName(p.DressTypeID);
+      map.set(p.ProductCode, catName);
+      map.set(p.ProductCode.trim().toUpperCase(), catName);
+    });
+    products.forEach((p) => {
+      const catName = getDressTypeName(p.DressTypeID);
+      map.set(p.ProductCode, catName);
+      map.set(p.ProductCode.trim().toUpperCase(), catName);
+    });
+    return map;
+  }, [products, getDressTypeName]);
+
+  const getCategoryNameForCode = useCallback(
+    (code: string): string => {
+      if (!code) return 'Girl Dress';
+      return (
+        productCategoryNameMap.get(code) ||
+        productCategoryNameMap.get(code.trim().toUpperCase()) ||
+        'Girl Dress'
+      );
+    },
+    [productCategoryNameMap]
+  );
+
+  // Normalized list of available product categories from dressTypes & products (including ប៊ូរ etc.)
+  const categoryOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    dressTypes.forEach((dt) => {
+      const name = String(dt.Name || '').trim();
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        list.push(name);
+      }
+    });
+    products.forEach((p) => {
+      const name = getDressTypeName(p.DressTypeID).trim();
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        list.push(name);
+      }
+    });
+    return list;
+  }, [dressTypes, products, getDressTypeName]);
+
   // Quick preset selector
-  const handlePresetSelect = (preset: 'today' | 'oct21' | 'yesterday' | 'week' | 'month' | 'all') => {
+  const handlePresetSelect = (preset: 'today' | 'yesterday' | 'week' | 'month' | 'all') => {
     setSelectedPreset(preset);
     setSellingPage(1);
     setOrdersPage(1);
@@ -141,22 +194,17 @@ export const ReportsView: React.FC = () => {
     setBestsellerPage(1);
 
     const now = new Date();
-    const tStr = now.toISOString().split('T')[0];
+    const tStr = toLocalDateStr(now);
 
     if (preset === 'today') {
       setDateRangeMode('single');
       setSelectedDate(tStr);
       setStartDate(tStr);
       setEndDate(tStr);
-    } else if (preset === 'oct21') {
-      setDateRangeMode('single');
-      setSelectedDate('2026-10-21');
-      setStartDate('2026-10-21');
-      setEndDate('2026-10-21');
     } else if (preset === 'yesterday') {
       const y = new Date(now);
       y.setDate(y.getDate() - 1);
-      const yStr = y.toISOString().split('T')[0];
+      const yStr = toLocalDateStr(y);
       setDateRangeMode('single');
       setSelectedDate(yStr);
       setStartDate(yStr);
@@ -165,7 +213,7 @@ export const ReportsView: React.FC = () => {
       const past7 = new Date(now);
       past7.setDate(past7.getDate() - 7);
       setDateRangeMode('range');
-      setStartDate(past7.toISOString().split('T')[0]);
+      setStartDate(toLocalDateStr(past7));
       setEndDate(tStr);
     } else if (preset === 'month') {
       const mStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
@@ -179,13 +227,17 @@ export const ReportsView: React.FC = () => {
     }
   };
 
-  // Filtered orders based on selected date or date range (with dual UTC & local date support)
-  const filteredOrders = useMemo(() => {
+  // Date-filtered orders (used for Category Analytics comparison & base filtering)
+  const dateFilteredOrders = useMemo(() => {
     return orders.filter((o) => {
-      const dStr = (o.OrderDate || (o as any).createdAt || '').split('T')[0];
+      const rawDate = o.OrderDate || (o as any).createdAt || '';
+      const dStr = rawDate.split('T')[0];
+      const parsed = rawDate ? new Date(rawDate) : null;
+      const localOrderDate = parsed && !isNaN(parsed.getTime()) ? toLocalDateStr(parsed) : '';
+
       if (dateRangeMode === 'single') {
         if (selectedPreset === 'today') {
-          return dStr === selectedDate || dStr === localTodayStr || dStr === todayStr;
+          return dStr === selectedDate || dStr === localTodayStr || dStr === utcTodayStr || localOrderDate === localTodayStr;
         }
         return dStr === selectedDate;
       } else {
@@ -194,15 +246,31 @@ export const ReportsView: React.FC = () => {
         return true;
       }
     });
-  }, [orders, dateRangeMode, selectedPreset, selectedDate, startDate, endDate, localTodayStr, todayStr]);
+  }, [orders, dateRangeMode, selectedPreset, selectedDate, startDate, endDate, localTodayStr, utcTodayStr]);
 
-  // Filtered transactions based on selected date or range
+  // Orders filtered by both Date AND Product Category
+  const filteredOrders = useMemo(() => {
+    if (selectedCategory === 'all') return dateFilteredOrders;
+    return dateFilteredOrders.filter((o) =>
+      (o.Items || []).some((item) => getCategoryNameForCode(item.ProductCode) === selectedCategory)
+    );
+  }, [dateFilteredOrders, selectedCategory, getCategoryNameForCode]);
+
+  // Filtered transactions based on selected date/range AND Product Category
   const filteredTxs = useMemo(() => {
     return transactions.filter((t) => {
-      const dStr = (t.TransactionDate || (t as any).createdAt || '').split('T')[0];
+      if (selectedCategory !== 'all' && getCategoryNameForCode(t.ProductCode) !== selectedCategory) {
+        return false;
+      }
+
+      const rawDate = t.TransactionDate || (t as any).createdAt || '';
+      const dStr = rawDate.split('T')[0];
+      const parsed = rawDate ? new Date(rawDate) : null;
+      const localTxDate = parsed && !isNaN(parsed.getTime()) ? toLocalDateStr(parsed) : '';
+
       if (dateRangeMode === 'single') {
         if (selectedPreset === 'today') {
-          return dStr === selectedDate || dStr === localTodayStr || dStr === todayStr;
+          return dStr === selectedDate || dStr === localTodayStr || dStr === utcTodayStr || localTxDate === localTodayStr;
         }
         return dStr === selectedDate;
       } else {
@@ -211,9 +279,9 @@ export const ReportsView: React.FC = () => {
         return true;
       }
     });
-  }, [transactions, dateRangeMode, selectedPreset, selectedDate, startDate, endDate, localTodayStr, todayStr]);
+  }, [transactions, selectedCategory, getCategoryNameForCode, dateRangeMode, selectedPreset, selectedDate, startDate, endDate, localTodayStr, utcTodayStr]);
 
-  // Daily / Selected Period Summary Calculations
+  // Daily / Selected Period Summary Calculations (category-aware)
   const periodSummary = useMemo(() => {
     const totalOrders = filteredOrders.length;
     let itemsSold = 0;
@@ -221,12 +289,29 @@ export const ReportsView: React.FC = () => {
     let cost = 0;
     let profit = 0;
 
-    filteredOrders.forEach((o) => {
-      revenue += o.Total || 0;
-      cost += o.Cost || 0;
-      profit += o.Profit || ((o.Total || 0) - (o.Cost || 0));
-      itemsSold += (o.Items || []).reduce((acc, item) => acc + (item.Quantity || 0), 0);
-    });
+    if (selectedCategory === 'all') {
+      filteredOrders.forEach((o) => {
+        revenue += o.Total || 0;
+        cost += o.Cost || 0;
+        profit += o.Profit || ((o.Total || 0) - (o.Cost || 0));
+        itemsSold += (o.Items || []).reduce((acc, item) => acc + (item.Quantity || 0), 0);
+      });
+    } else {
+      filteredOrders.forEach((o) => {
+        (o.Items || []).forEach((item) => {
+          if (getCategoryNameForCode(item.ProductCode) === selectedCategory) {
+            const qty = item.Quantity || 0;
+            const itemRev = item.Subtotal || 0;
+            const itemCost = (item.ActualPrice || 0) * qty;
+            const itemProfit = item.Profit ?? (itemRev - itemCost);
+            itemsSold += qty;
+            revenue += itemRev;
+            cost += itemCost;
+            profit += itemProfit;
+          }
+        });
+      });
+    }
 
     const profitMargin = cost > 0 ? (profit / cost) * 100 : (revenue > 0 ? 100 : 0);
 
@@ -238,11 +323,13 @@ export const ReportsView: React.FC = () => {
       .filter((t) => ['Customer Sale', 'Damaged', 'Lost', 'Adjustment OUT', 'Supplier Return'].includes(t.TransactionType))
       .reduce((acc, t) => acc + (t.Quantity || 0), 0);
 
-    // Current total stock across all active variants
-    const currentStockTotal = products.reduce(
-      (pSum, p) => pSum + (p.Variants || []).reduce((vSum, v) => vSum + (v.CurrentStock || 0), 0),
-      0
-    );
+    // Current total stock across matching active variants
+    const currentStockTotal = products
+      .filter((p) => selectedCategory === 'all' || getDressTypeName(p.DressTypeID) === selectedCategory)
+      .reduce(
+        (pSum, p) => pSum + (p.Variants || []).reduce((vSum, v) => vSum + (v.CurrentStock || 0), 0),
+        0
+      );
 
     // For selected date: Opening Stock = Closing Stock - Total IN + Total OUT
     const closingStock = currentStockTotal;
@@ -261,7 +348,89 @@ export const ReportsView: React.FC = () => {
       openingStock,
       closingStock,
     };
-  }, [filteredOrders, filteredTxs, products, dateRangeMode, selectedDate, startDate, endDate]);
+  }, [filteredOrders, filteredTxs, products, selectedCategory, getCategoryNameForCode, getDressTypeName, dateRangeMode, selectedDate, startDate, endDate]);
+
+  // Product Category Analytics (aggregated across all categories for the selected date/period)
+  const categoryAnalytics = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        categoryName: string;
+        modelsCount: number;
+        remainingStock: number;
+        orderIds: Set<string>;
+        soldQty: number;
+        revenue: number;
+        cost: number;
+        profit: number;
+      }
+    >();
+
+    const ensureCat = (name: string) => {
+      const cleanName = name.trim() || 'Girl Dress';
+      if (!map.has(cleanName)) {
+        map.set(cleanName, {
+          categoryName: cleanName,
+          modelsCount: 0,
+          remainingStock: 0,
+          orderIds: new Set<string>(),
+          soldQty: 0,
+          revenue: 0,
+          cost: 0,
+          profit: 0,
+        });
+      }
+      return map.get(cleanName)!;
+    };
+
+    // Seed all defined categories (even if 0 sales in period)
+    categoryOptions.forEach((cat) => ensureCat(cat));
+
+    // Count models and current stock per category
+    products.forEach((p) => {
+      const cat = ensureCat(getDressTypeName(p.DressTypeID));
+      cat.modelsCount += 1;
+      cat.remainingStock += (p.Variants || []).reduce((sum, v) => sum + (v.CurrentStock || 0), 0);
+    });
+
+    // Aggregate sales metrics from dateFilteredOrders
+    dateFilteredOrders.forEach((o) => {
+      (o.Items || []).forEach((item) => {
+        const cat = ensureCat(getCategoryNameForCode(item.ProductCode));
+        const qty = item.Quantity || 0;
+        const itemRev = item.Subtotal || 0;
+        const itemCost = (item.ActualPrice || 0) * qty;
+        const itemProfit = item.Profit ?? (itemRev - itemCost);
+
+        cat.orderIds.add(o.OrderID);
+        cat.soldQty += qty;
+        cat.revenue += itemRev;
+        cat.cost += itemCost;
+        cat.profit += itemProfit;
+      });
+    });
+
+    const totalRevenueAll = Array.from(map.values()).reduce((sum, c) => sum + c.revenue, 0);
+
+    return Array.from(map.values())
+      .map((c) => {
+        const margin = c.cost > 0 ? (c.profit / c.cost) * 100 : c.revenue > 0 ? 100 : 0;
+        const revenueShare = totalRevenueAll > 0 ? (c.revenue / totalRevenueAll) * 100 : 0;
+        return {
+          categoryName: c.categoryName,
+          modelsCount: c.modelsCount,
+          remainingStock: c.remainingStock,
+          ordersCount: c.orderIds.size,
+          soldQty: c.soldQty,
+          revenue: c.revenue,
+          cost: c.cost,
+          profit: c.profit,
+          margin,
+          revenueShare,
+        };
+      })
+      .sort((a, b) => b.revenue - a.revenue || b.soldQty - a.soldQty || b.modelsCount - a.modelsCount);
+  }, [categoryOptions, products, dateFilteredOrders, getDressTypeName, getCategoryNameForCode]);
 
   // Payment methods breakdown for filtered orders
   const paymentBreakdown = useMemo(() => {
@@ -276,11 +445,18 @@ export const ReportsView: React.FC = () => {
       const pm = (o.PaymentMethod || 'cash').toLowerCase();
       if (!counts[pm]) counts[pm] = { count: 0, total: 0 };
       counts[pm].count += 1;
-      counts[pm].total += o.Total || 0;
+      if (selectedCategory === 'all') {
+        counts[pm].total += o.Total || 0;
+      } else {
+        const catTotal = (o.Items || [])
+          .filter((item) => getCategoryNameForCode(item.ProductCode) === selectedCategory)
+          .reduce((sum, item) => sum + (item.Subtotal || 0), 0);
+        counts[pm].total += catTotal;
+      }
     });
 
     return counts;
-  }, [filteredOrders]);
+  }, [filteredOrders, selectedCategory, getCategoryNameForCode]);
 
   // Real Weekly Summary Data (Dynamically aggregated from real orders and transactions)
   const dynamicWeeklyData = useMemo(() => {
@@ -310,12 +486,18 @@ export const ReportsView: React.FC = () => {
       sunday.setDate(monday.getDate() + 6);
       const mStr = monday.toISOString().split('T')[0];
       const sStr = sunday.toISOString().split('T')[0];
-      return `${mStr} &rarr; ${sStr}`;
+      return `${mStr} → ${sStr}`;
     };
 
     orders.forEach((o) => {
       const d = o.OrderDate || (o as any).createdAt || '';
       if (!d) return;
+      const matchingItems =
+        selectedCategory === 'all'
+          ? o.Items || []
+          : (o.Items || []).filter((item) => getCategoryNameForCode(item.ProductCode) === selectedCategory);
+      if (selectedCategory !== 'all' && matchingItems.length === 0) return;
+
       const key = getWeekKey(d);
       if (key === 'unknown') return;
       if (!weeksMap.has(key)) {
@@ -333,13 +515,26 @@ export const ReportsView: React.FC = () => {
       }
       const item = weeksMap.get(key)!;
       item.ordersCount += 1;
-      item.revenue += o.Total || 0;
-      item.cost += o.Cost || 0;
-      item.profit += o.Profit || ((o.Total || 0) - (o.Cost || 0));
-      item.itemsSold += (o.Items || []).reduce((acc, i) => acc + (i.Quantity || 0), 0);
+      if (selectedCategory === 'all') {
+        item.revenue += o.Total || 0;
+        item.cost += o.Cost || 0;
+        item.profit += o.Profit || ((o.Total || 0) - (o.Cost || 0));
+        item.itemsSold += (o.Items || []).reduce((acc, i) => acc + (i.Quantity || 0), 0);
+      } else {
+        matchingItems.forEach((mi) => {
+          const qty = mi.Quantity || 0;
+          const rev = mi.Subtotal || 0;
+          const c = (mi.ActualPrice || 0) * qty;
+          item.itemsSold += qty;
+          item.revenue += rev;
+          item.cost += c;
+          item.profit += mi.Profit ?? (rev - c);
+        });
+      }
     });
 
     transactions.forEach((t) => {
+      if (selectedCategory !== 'all' && getCategoryNameForCode(t.ProductCode) !== selectedCategory) return;
       const d = t.TransactionDate || (t as any).createdAt || '';
       if (!d) return;
       const key = getWeekKey(d);
@@ -353,7 +548,7 @@ export const ReportsView: React.FC = () => {
     });
 
     return Array.from(weeksMap.values()).sort((a, b) => b.weekStart.localeCompare(a.weekStart));
-  }, [orders, transactions]);
+  }, [orders, transactions, selectedCategory, getCategoryNameForCode]);
 
   // Real Monthly Summary Data (Dynamically aggregated from real orders and transactions)
   const dynamicMonthlyData = useMemo(() => {
@@ -375,6 +570,12 @@ export const ReportsView: React.FC = () => {
     orders.forEach((o) => {
       const d = o.OrderDate || (o as any).createdAt || '';
       if (!d) return;
+      const matchingItems =
+        selectedCategory === 'all'
+          ? o.Items || []
+          : (o.Items || []).filter((item) => getCategoryNameForCode(item.ProductCode) === selectedCategory);
+      if (selectedCategory !== 'all' && matchingItems.length === 0) return;
+
       const mKey = d.slice(0, 7); // YYYY-MM
       if (!monthsMap.has(mKey)) {
         const dateObj = new Date(`${mKey}-01T00:00:00Z`);
@@ -393,13 +594,26 @@ export const ReportsView: React.FC = () => {
       }
       const item = monthsMap.get(mKey)!;
       item.ordersCount += 1;
-      item.revenue += o.Total || 0;
-      item.cost += o.Cost || 0;
-      item.profit += o.Profit || ((o.Total || 0) - (o.Cost || 0));
-      item.itemsSold += (o.Items || []).reduce((acc, i) => acc + (i.Quantity || 0), 0);
+      if (selectedCategory === 'all') {
+        item.revenue += o.Total || 0;
+        item.cost += o.Cost || 0;
+        item.profit += o.Profit || ((o.Total || 0) - (o.Cost || 0));
+        item.itemsSold += (o.Items || []).reduce((acc, i) => acc + (i.Quantity || 0), 0);
+      } else {
+        matchingItems.forEach((mi) => {
+          const qty = mi.Quantity || 0;
+          const rev = mi.Subtotal || 0;
+          const c = (mi.ActualPrice || 0) * qty;
+          item.itemsSold += qty;
+          item.revenue += rev;
+          item.cost += c;
+          item.profit += mi.Profit ?? (rev - c);
+        });
+      }
     });
 
     transactions.forEach((t) => {
+      if (selectedCategory !== 'all' && getCategoryNameForCode(t.ProductCode) !== selectedCategory) return;
       const d = t.TransactionDate || (t as any).createdAt || '';
       if (!d) return;
       const mKey = d.slice(0, 7);
@@ -413,15 +627,16 @@ export const ReportsView: React.FC = () => {
     });
 
     return Array.from(monthsMap.values()).sort((a, b) => b.monthKey.localeCompare(a.monthKey));
-  }, [orders, transactions]);
+  }, [orders, transactions, selectedCategory, getCategoryNameForCode]);
 
-  // Profit Report Per Product SKU for the filtered period
+  // Profit Report Per Product SKU for the filtered period & category
   const profitReport = useMemo(() => {
     const map: Record<
       string,
       {
         code: string;
         name: string;
+        category: string;
         actualPrice: number;
         sellingPrice: number;
         soldQty: number;
@@ -434,10 +649,14 @@ export const ReportsView: React.FC = () => {
     filteredOrders.forEach((o) => {
       (o.Items || []).forEach((item) => {
         const code = item.ProductCode || 'UNKNOWN';
+        const catName = getCategoryNameForCode(code);
+        if (selectedCategory !== 'all' && catName !== selectedCategory) return;
+
         if (!map[code]) {
           map[code] = {
             code,
             name: item.ProductName || code,
+            category: catName,
             actualPrice: item.ActualPrice || 0,
             sellingPrice: item.UnitPrice || 0,
             soldQty: 0,
@@ -454,15 +673,16 @@ export const ReportsView: React.FC = () => {
     });
 
     return Object.values(map).sort((a, b) => b.profit - a.profit);
-  }, [filteredOrders]);
+  }, [filteredOrders, selectedCategory, getCategoryNameForCode]);
 
-  // Best Sellers for the filtered period
+  // Best Sellers for the filtered period & category
   const bestSellers = useMemo(() => {
     const map: Record<
       string,
       {
         code: string;
         name: string;
+        category: string;
         size: string;
         color: string;
         soldQty: number;
@@ -473,11 +693,16 @@ export const ReportsView: React.FC = () => {
 
     filteredOrders.forEach((o) => {
       (o.Items || []).forEach((item) => {
-        const key = `${item.ProductCode || 'SKU'}-${item.Size || 'ALL'}-${item.Color || 'ALL'}`;
+        const code = item.ProductCode || '';
+        const catName = getCategoryNameForCode(code);
+        if (selectedCategory !== 'all' && catName !== selectedCategory) return;
+
+        const key = `${code || 'SKU'}-${item.Size || 'ALL'}-${item.Color || 'ALL'}`;
         if (!map[key]) {
           map[key] = {
-            code: item.ProductCode || '',
+            code,
             name: item.ProductName || '',
+            category: catName,
             size: item.Size || '',
             color: item.Color || '',
             soldQty: 0,
@@ -492,7 +717,7 @@ export const ReportsView: React.FC = () => {
     });
 
     return Object.values(map).sort((a, b) => b.soldQty - a.soldQty);
-  }, [filteredOrders]);
+  }, [filteredOrders, selectedCategory, getCategoryNameForCode]);
 
   // Selling Out & Comprehensive Product Sales Analysis Memo
   const sellingOutReport = useMemo(() => {
@@ -602,7 +827,7 @@ export const ReportsView: React.FC = () => {
         list.push({
           code,
           name: metrics.name || code,
-          dressType: 'Standard Dress',
+          dressType: getCategoryNameForCode(code),
           image: undefined,
           unitPrice: metrics.price || 0,
           unitCost: metrics.soldQty > 0 ? metrics.cost / metrics.soldQty : 0,
@@ -619,11 +844,17 @@ export const ReportsView: React.FC = () => {
     });
 
     return list;
-  }, [products, filteredOrders, getDressTypeName]);
+  }, [products, filteredOrders, getDressTypeName, getCategoryNameForCode]);
+
+  // Category-scoped Selling Out list (for KPI cards and table filtering)
+  const categoryScopedSellingOut = useMemo(() => {
+    if (selectedCategory === 'all') return sellingOutReport;
+    return sellingOutReport.filter((item) => item.dressType === selectedCategory);
+  }, [sellingOutReport, selectedCategory]);
 
   // Filtered & Sorted Selling Out Report
   const filteredSellingOut = useMemo(() => {
-    return sellingOutReport
+    return categoryScopedSellingOut
       .filter((item) => {
         // Status filter
         if (sellingStatusFilter !== 'all') {
@@ -649,7 +880,7 @@ export const ReportsView: React.FC = () => {
         if (sellingSortBy === 'stock') return a.remainingStock - b.remainingStock; // lowest stock first
         return 0;
       });
-  }, [sellingOutReport, sellingStatusFilter, sellingSearch, sellingSortBy]);
+  }, [categoryScopedSellingOut, sellingStatusFilter, sellingSearch, sellingSortBy]);
 
   // Paginated slices for all reports tables
   const paginatedOrders = useMemo(() => {
@@ -676,16 +907,46 @@ export const ReportsView: React.FC = () => {
     return bestSellers.slice(start, start + (bestsellerPageSize as number));
   }, [bestSellers, bestsellerPage, bestsellerPageSize]);
 
+  // Clamp pagination indices if filters shrink list size
+  useEffect(() => {
+    if (ordersPageSize !== 'all') {
+      const maxP = Math.ceil(filteredOrders.length / (ordersPageSize as number)) || 1;
+      if (ordersPage > maxP) setOrdersPage(maxP);
+    }
+  }, [filteredOrders.length, ordersPage, ordersPageSize]);
+
+  useEffect(() => {
+    if (sellingPageSize !== 'all') {
+      const maxP = Math.ceil(filteredSellingOut.length / (sellingPageSize as number)) || 1;
+      if (sellingPage > maxP) setSellingPage(maxP);
+    }
+  }, [filteredSellingOut.length, sellingPage, sellingPageSize]);
+
+  useEffect(() => {
+    if (profitPageSize !== 'all') {
+      const maxP = Math.ceil(profitReport.length / (profitPageSize as number)) || 1;
+      if (profitPage > maxP) setProfitPage(maxP);
+    }
+  }, [profitReport.length, profitPage, profitPageSize]);
+
+  useEffect(() => {
+    if (bestsellerPageSize !== 'all') {
+      const maxP = Math.ceil(bestSellers.length / (bestsellerPageSize as number)) || 1;
+      if (bestsellerPage > maxP) setBestsellerPage(maxP);
+    }
+  }, [bestSellers.length, bestsellerPage, bestsellerPageSize]);
+
   // Export current report to CSV
   const handleExportCSV = () => {
     let headers: string[] = [];
     let rows: string[] = [];
 
     if (activeReportTab === 'daily') {
-      headers = ['Period', 'Total Orders', 'Items Sold', 'Revenue', 'Cost', 'Profit', 'Profit Margin %', 'Stock IN', 'Stock OUT'];
+      headers = ['Period', 'Category', 'Total Orders', 'Items Sold', 'Revenue', 'Cost', 'Profit', 'Profit Margin %', 'Stock IN', 'Stock OUT'];
       rows = [
         [
           `"${periodSummary.periodLabel}"`,
+          `"${selectedCategory === 'all' ? 'All Categories' : selectedCategory}"`,
           periodSummary.totalOrders,
           periodSummary.itemsSold,
           periodSummary.revenue.toFixed(2),
@@ -696,6 +957,22 @@ export const ReportsView: React.FC = () => {
           periodSummary.totalOUT,
         ].join(','),
       ];
+    } else if (activeReportTab === 'categories') {
+      headers = ['Product Category', 'Models', 'Stock Remaining', 'Orders', 'Units Sold', 'Revenue', 'Revenue Share %'];
+      if (isAdmin) headers.push('Cost', 'Net Profit', 'Margin %');
+      rows = categoryAnalytics.map((c) => {
+        const base = [
+          `"${c.categoryName.replace(/"/g, '""')}"`,
+          c.modelsCount,
+          c.remainingStock,
+          c.ordersCount,
+          c.soldQty,
+          c.revenue.toFixed(2),
+          `${c.revenueShare.toFixed(1)}%`,
+        ];
+        if (isAdmin) base.push(c.cost.toFixed(2), c.profit.toFixed(2), `${c.margin.toFixed(1)}%`);
+        return base.join(',');
+      });
     } else if (activeReportTab === 'selling_out') {
       headers = [
         'Product SKU',
@@ -715,7 +992,7 @@ export const ReportsView: React.FC = () => {
         [
           `"${p.code}"`,
           `"${p.name.replace(/"/g, '""')}"`,
-          `"${p.dressType}"`,
+          `"${p.dressType.replace(/"/g, '""')}"`,
           p.unitPrice.toFixed(2),
           p.unitCost.toFixed(2),
           p.soldQty,
@@ -732,7 +1009,7 @@ export const ReportsView: React.FC = () => {
       rows = dynamicWeeklyData.map((w) => {
         const margin = w.cost > 0 ? ((w.profit / w.cost) * 100).toFixed(1) + '%' : '100%';
         return [
-          `"${w.weekLabel.replace(/&rarr;/g, 'to')}"`,
+          `"${w.weekLabel.replace(/→|&rarr;/g, 'to')}"`,
           w.ordersCount,
           w.itemsSold,
           w.revenue.toFixed(2),
@@ -760,11 +1037,12 @@ export const ReportsView: React.FC = () => {
         ].join(',');
       });
     } else if (activeReportTab === 'profit') {
-      headers = ['Product Code', 'Product Name', 'Cost Price', 'Selling Price', 'Quantity Sold', 'Revenue', 'Cost', 'Profit'];
+      headers = ['Product Code', 'Product Name', 'Category', 'Cost Price', 'Selling Price', 'Quantity Sold', 'Revenue', 'Cost', 'Profit'];
       rows = profitReport.map((p) =>
         [
           `"${p.code}"`,
-          `"${p.name}"`,
+          `"${p.name.replace(/"/g, '""')}"`,
+          `"${p.category.replace(/"/g, '""')}"`,
           p.actualPrice.toFixed(2),
           p.sellingPrice.toFixed(2),
           p.soldQty,
@@ -774,11 +1052,18 @@ export const ReportsView: React.FC = () => {
         ].join(',')
       );
     } else {
-      headers = ['Product Code', 'Name', 'Size', 'Color', 'Quantity Sold', 'Revenue', 'Profit'];
+      headers = ['Product Code', 'Name', 'Category', 'Size', 'Color', 'Quantity Sold', 'Revenue', 'Profit'];
       rows = bestSellers.map((b) =>
-        [`"${b.code}"`, `"${b.name}"`, `"${b.size}"`, `"${b.color}"`, b.soldQty, b.revenue.toFixed(2), b.profit.toFixed(2)].join(
-          ','
-        )
+        [
+          `"${b.code}"`,
+          `"${b.name.replace(/"/g, '""')}"`,
+          `"${b.category.replace(/"/g, '""')}"`,
+          `"${b.size}"`,
+          `"${b.color}"`,
+          b.soldQty,
+          b.revenue.toFixed(2),
+          b.profit.toFixed(2),
+        ].join(',')
       );
     }
 
@@ -786,7 +1071,7 @@ export const ReportsView: React.FC = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `girl_dress_${activeReportTab}_report_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `puthipor_${activeReportTab}_report_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -796,37 +1081,37 @@ export const ReportsView: React.FC = () => {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-stone-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-stone-200 dark:border-stone-700">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold font-display text-stone-900 tracking-tight">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-2xl font-bold font-display text-stone-900 dark:text-stone-100 tracking-tight">
               Financial & Sales Reports
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
               Full Calculations Verified
             </span>
           </div>
-          <p className="text-xs text-stone-500 mt-0.5">
-            Real-time daily, weekly, and monthly calculations based on all cloud sales and inventory movements
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+            Real-time daily, category, weekly, and monthly calculations based on all cloud sales and inventory movements
           </p>
         </div>
 
         <button
           onClick={handleExportCSV}
-          className="px-3.5 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 border border-stone-300 rounded-lg shadow-xs flex items-center gap-1.5 transition-colors self-start cursor-pointer"
+          className="px-3.5 py-2 text-xs font-semibold text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 hover:bg-stone-50 dark:hover:bg-stone-700 border border-stone-300 dark:border-stone-600 rounded-lg shadow-xs flex items-center gap-1.5 transition-colors self-start cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
           <span>Export CSV</span>
         </button>
       </div>
 
-      {/* Date Filter & Preset Controls */}
-      <div className="bg-white p-4 rounded-xl border border-stone-200 shadow-xs space-y-3">
+      {/* Date & Category Filter Controls */}
+      <div className="bg-white dark:bg-stone-800/90 p-4 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs space-y-3">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
           {/* Quick Presets */}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-stone-400 font-semibold text-[11px] mr-1 flex items-center gap-1">
-              <Calendar className="w-3.5 h-3.5 text-stone-500" />
+              <Calendar className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400" />
               <span>Report Date:</span>
             </span>
 
@@ -835,31 +1120,18 @@ export const ReportsView: React.FC = () => {
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 selectedPreset === 'today'
                   ? 'bg-rose-600 text-white font-bold shadow-xs'
-                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                  : 'bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-600'
               }`}
             >
-              Today ({todayStr.slice(5)})
-            </button>
-
-            {/* Special October 21 Preset requested by user to inspect and calculate data on 21 */}
-            <button
-              onClick={() => handlePresetSelect('oct21')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-                selectedPreset === 'oct21' || selectedDate === '2026-10-21'
-                  ? 'bg-amber-600 text-white font-bold shadow-xs'
-                  : 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100'
-              }`}
-            >
-              <Sparkles className="w-3 h-3 text-amber-400" />
-              <span>Oct 21 (Restored Data)</span>
+              Today ({localTodayStr.slice(5)})
             </button>
 
             <button
               onClick={() => handlePresetSelect('yesterday')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 selectedPreset === 'yesterday'
-                  ? 'bg-stone-900 text-white font-bold'
-                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 font-bold'
+                  : 'bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-600'
               }`}
             >
               Yesterday
@@ -869,8 +1141,8 @@ export const ReportsView: React.FC = () => {
               onClick={() => handlePresetSelect('week')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 selectedPreset === 'week'
-                  ? 'bg-stone-900 text-white font-bold'
-                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 font-bold'
+                  : 'bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-600'
               }`}
             >
               Last 7 Days
@@ -880,8 +1152,8 @@ export const ReportsView: React.FC = () => {
               onClick={() => handlePresetSelect('month')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 selectedPreset === 'month'
-                  ? 'bg-stone-900 text-white font-bold'
-                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 font-bold'
+                  : 'bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-600'
               }`}
             >
               This Month
@@ -891,8 +1163,8 @@ export const ReportsView: React.FC = () => {
               onClick={() => handlePresetSelect('all')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 selectedPreset === 'all'
-                  ? 'bg-stone-900 text-white font-bold'
-                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 font-bold'
+                  : 'bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-600'
               }`}
             >
               All Time ({orders.length} Orders)
@@ -900,14 +1172,14 @@ export const ReportsView: React.FC = () => {
           </div>
 
           {/* Mode Switcher: Single Date vs Range */}
-          <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-lg border border-stone-200 p-0.5 bg-stone-50 text-xs">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="inline-flex rounded-lg border border-stone-200 dark:border-stone-700 p-0.5 bg-stone-50 dark:bg-stone-900 text-xs">
               <button
                 onClick={() => setDateRangeMode('single')}
                 className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
                   dateRangeMode === 'single'
-                    ? 'bg-white text-stone-900 shadow-2xs'
-                    : 'text-stone-500 hover:text-stone-800'
+                    ? 'bg-white dark:bg-stone-700 text-stone-900 dark:text-stone-100 shadow-2xs'
+                    : 'text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200'
                 }`}
               >
                 Specific Date
@@ -916,8 +1188,8 @@ export const ReportsView: React.FC = () => {
                 onClick={() => setDateRangeMode('range')}
                 className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
                   dateRangeMode === 'range'
-                    ? 'bg-white text-stone-900 shadow-2xs'
-                    : 'text-stone-500 hover:text-stone-800'
+                    ? 'bg-white dark:bg-stone-700 text-stone-900 dark:text-stone-100 shadow-2xs'
+                    : 'text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200'
                 }`}
               >
                 Date Range
@@ -932,7 +1204,7 @@ export const ReportsView: React.FC = () => {
                   setSelectedDate(e.target.value);
                   setSelectedPreset('custom');
                 }}
-                className="px-3 py-1.5 bg-stone-50 border border-stone-300 rounded-lg text-xs font-mono font-semibold cursor-pointer"
+                className="px-3 py-1.5 bg-stone-50 dark:bg-stone-900 border border-stone-300 dark:border-stone-600 rounded-lg text-xs font-mono font-semibold text-stone-900 dark:text-stone-100 cursor-pointer"
               />
             ) : (
               <div className="flex items-center gap-1.5">
@@ -943,9 +1215,9 @@ export const ReportsView: React.FC = () => {
                     setStartDate(e.target.value);
                     setSelectedPreset('custom');
                   }}
-                  className="px-2 py-1 bg-stone-50 border border-stone-300 rounded-md text-xs font-mono cursor-pointer"
+                  className="px-2 py-1 bg-stone-50 dark:bg-stone-900 border border-stone-300 dark:border-stone-600 rounded-md text-xs font-mono text-stone-900 dark:text-stone-100 cursor-pointer"
                 />
-                <span className="text-stone-400">&rarr;</span>
+                <span className="text-stone-400">→</span>
                 <input
                   type="date"
                   value={endDate}
@@ -953,32 +1225,65 @@ export const ReportsView: React.FC = () => {
                     setEndDate(e.target.value);
                     setSelectedPreset('custom');
                   }}
-                  className="px-2 py-1 bg-stone-50 border border-stone-300 rounded-md text-xs font-mono cursor-pointer"
+                  className="px-2 py-1 bg-stone-50 dark:bg-stone-900 border border-stone-300 dark:border-stone-600 rounded-md text-xs font-mono text-stone-900 dark:text-stone-100 cursor-pointer"
                 />
               </div>
             )}
           </div>
         </div>
 
-        {/* Selected Period Active Info */}
-        <div className="pt-2 border-t border-stone-100 flex items-center justify-between text-xs text-stone-600">
-          <div>
-            Active Calculation Period: <strong className="text-stone-900">{periodSummary.periodLabel}</strong> (Found{' '}
-            <strong className="text-rose-700">{periodSummary.totalOrders}</strong> orders,{' '}
-            <strong className="text-emerald-700">${periodSummary.revenue.toFixed(2)}</strong> gross revenue)
-          </div>
-          {selectedDate === '2026-10-21' && dateRangeMode === 'single' && (
-            <span className="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-              Showing exact October 21st data: 8 orders restored with verified receipts
+        {/* Product Category Filter Row (e.g. Dress, ប៊ូរ, etc.) */}
+        <div className="pt-2.5 border-t border-stone-100 dark:border-stone-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-stone-500 dark:text-stone-400 font-semibold text-[11px] flex items-center gap-1">
+              <Tag className="w-3.5 h-3.5 text-rose-500" />
+              <span>{t('product_category')}:</span>
             </span>
-          )}
+
+            <select
+              value={selectedCategory}
+              onChange={(e) => {
+                setSelectedCategory(e.target.value);
+                setOrdersPage(1);
+                setSellingPage(1);
+                setProfitPage(1);
+                setBestsellerPage(1);
+              }}
+              className="px-3 py-1.5 bg-stone-50 dark:bg-stone-900 border border-stone-300 dark:border-stone-600 rounded-lg text-xs font-semibold text-stone-800 dark:text-stone-100 cursor-pointer focus:outline-none focus:ring-1 focus:ring-rose-500"
+            >
+              <option value="all">{t('all_categories')} ({categoryOptions.length})</option>
+              {categoryOptions.map((catName) => (
+                <option key={catName} value={catName}>
+                  {catName}
+                </option>
+              ))}
+            </select>
+
+            {selectedCategory !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('all')}
+                className="px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold flex items-center gap-1 hover:bg-rose-100 cursor-pointer"
+              >
+                <span>{selectedCategory}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="text-xs text-stone-600 dark:text-stone-400">
+            Active Calculation Period: <strong className="text-stone-900 dark:text-stone-100">{periodSummary.periodLabel}</strong> (Found{' '}
+            <strong className="text-rose-700 dark:text-rose-400">{periodSummary.totalOrders}</strong> orders,{' '}
+            <strong className="text-emerald-700 dark:text-emerald-400">${periodSummary.revenue.toFixed(2)}</strong> gross revenue)
+          </div>
         </div>
       </div>
 
       {/* Report Navigation Tabs */}
-      <div className="bg-white p-1 rounded-xl border border-stone-200 shadow-xs flex items-center gap-1 overflow-x-auto text-xs">
+      <div className="bg-white dark:bg-stone-800/90 p-1 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs flex items-center gap-1 overflow-x-auto text-xs">
         {[
           { id: 'daily', label: 'Daily / Period Summary', adminOnly: false },
+          { id: 'categories', label: `${t('category_analytics')} (${categoryAnalytics.length})`, adminOnly: false },
           { id: 'selling_out', label: 'Selling Out & Product Sales', adminOnly: false },
           { id: 'weekly', label: 'Weekly Summary', adminOnly: false },
           { id: 'monthly', label: 'Monthly Summary', adminOnly: false },
@@ -992,8 +1297,8 @@ export const ReportsView: React.FC = () => {
               onClick={() => setActiveReportTab(tab.id as any)}
               className={`px-3.5 py-2 rounded-lg font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 activeReportTab === tab.id
-                  ? 'bg-rose-50 text-rose-900 font-bold'
-                  : 'text-stone-600 hover:text-stone-900 hover:bg-stone-50'
+                  ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-900 dark:text-rose-200 font-bold'
+                  : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white hover:bg-stone-50 dark:hover:bg-stone-700/60'
               }`}
             >
               {tab.label}
@@ -1213,49 +1518,237 @@ export const ReportsView: React.FC = () => {
         </div>
       )}
 
+      {/* Tab: Product Category Analytics (e.g. Dress, ប៊ូរ, etc.) */}
+      {activeReportTab === 'categories' && (
+        <div className="space-y-4">
+          {/* Category Summary KPI Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs">
+              <span className="text-stone-400 block text-[11px] font-semibold">{t('product_category')}</span>
+              <span className="text-xl font-bold font-mono-numbers text-stone-900 dark:text-stone-100">
+                {categoryAnalytics.length}
+              </span>
+              <span className="text-[10px] text-stone-500 dark:text-stone-400 block">
+                {categoryAnalytics.reduce((s, c) => s + c.modelsCount, 0)} {t('active_models')}
+              </span>
+            </div>
+
+            <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs">
+              <span className="text-emerald-600 dark:text-emerald-400 block text-[11px] font-semibold">Top Revenue Category</span>
+              <span className="text-base font-bold text-stone-900 dark:text-stone-100 truncate block mt-0.5">
+                {categoryAnalytics[0]?.categoryName || '—'}
+              </span>
+              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block font-mono-numbers">
+                ${(categoryAnalytics[0]?.revenue || 0).toFixed(2)} ({(categoryAnalytics[0]?.revenueShare || 0).toFixed(1)}%)
+              </span>
+            </div>
+
+            <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs">
+              <span className="text-rose-600 dark:text-rose-400 block text-[11px] font-semibold">Top Selling Units</span>
+              {(() => {
+                const topUnits = [...categoryAnalytics].sort((a, b) => b.soldQty - a.soldQty)[0];
+                return (
+                  <>
+                    <span className="text-base font-bold text-stone-900 dark:text-stone-100 truncate block mt-0.5">
+                      {topUnits?.categoryName || '—'}
+                    </span>
+                    <span className="text-[10px] text-rose-600 dark:text-rose-400 block font-mono-numbers">
+                      {topUnits?.soldQty || 0} {t('pcs')}
+                    </span>
+                  </>
+                );
+              })()}
+            </div>
+
+            <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs">
+              <span className="text-stone-400 block text-[11px] font-semibold">Total Catalog Stock</span>
+              <span className="text-xl font-bold font-mono-numbers text-stone-900 dark:text-stone-100">
+                {categoryAnalytics.reduce((s, c) => s + c.remainingStock, 0)}
+              </span>
+              <span className="text-[10px] text-stone-500 dark:text-stone-400 block">
+                {t('units')} across all categories
+              </span>
+            </div>
+          </div>
+
+          {/* Visual Revenue Share Breakdown */}
+          <div className="bg-white dark:bg-stone-800/90 p-4 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+                <Tag className="w-4 h-4 text-rose-600" />
+                <span>{t('category_breakdown')} ({periodSummary.periodLabel})</span>
+              </h3>
+              <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                Click a category row below to filter all reports
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {categoryAnalytics.map((cat) => (
+                <div key={cat.categoryName} className="space-y-1 text-xs">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-stone-800 dark:text-stone-100">{cat.categoryName}</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-700 text-stone-600 dark:text-stone-300 font-mono">
+                        {cat.modelsCount} {t('active_models')} · {cat.remainingStock} stock
+                      </span>
+                    </div>
+                    <div className="font-mono-numbers flex items-center gap-3">
+                      <span className="text-stone-600 dark:text-stone-300">{cat.soldQty} {t('pcs')}</span>
+                      <span className="font-bold text-stone-900 dark:text-stone-100">${cat.revenue.toFixed(2)}</span>
+                      <span className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold w-12 text-right">
+                        {cat.revenueShare.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+                  <div className="w-full h-2 bg-stone-100 dark:bg-stone-700 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-rose-500 to-pink-500 rounded-full transition-all"
+                      style={{ width: `${Math.min(100, Math.max(cat.revenue > 0 ? 3 : 0, cat.revenueShare))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Full Category Analytics Table */}
+          <div className="bg-white dark:bg-stone-800/90 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-stone-50 dark:bg-stone-900/70 border-b border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 font-semibold">
+                  <tr>
+                    <th className="py-3 px-4">{t('product_category')}</th>
+                    <th className="py-3 px-4 text-center">{t('active_models')}</th>
+                    <th className="py-3 px-4 text-center">Stock Left</th>
+                    <th className="py-3 px-4 text-center">Orders</th>
+                    <th className="py-3 px-4 text-center">Units Sold</th>
+                    <th className="py-3 px-4 text-right">Revenue</th>
+                    <th className="py-3 px-4 text-right">{t('share_of_revenue')}</th>
+                    {isAdmin && <th className="py-3 px-4 text-right">Cost</th>}
+                    {isAdmin && <th className="py-3 px-4 text-right font-bold text-emerald-700 dark:text-emerald-400">Profit</th>}
+                    {isAdmin && <th className="py-3 px-4 text-right">Margin %</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100 dark:divide-stone-700/70">
+                  {categoryAnalytics.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-8 text-center text-stone-400">
+                        No product categories found.
+                      </td>
+                    </tr>
+                  ) : (
+                    categoryAnalytics.map((c) => {
+                      const isActive = selectedCategory === c.categoryName;
+                      return (
+                        <tr
+                          key={c.categoryName}
+                          onClick={() => setSelectedCategory(isActive ? 'all' : c.categoryName)}
+                          className={`cursor-pointer transition-colors ${
+                            isActive
+                              ? 'bg-rose-50/70 dark:bg-rose-950/40 font-semibold'
+                              : 'hover:bg-stone-50/80 dark:hover:bg-stone-700/40'
+                          }`}
+                        >
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 font-bold">
+                                {c.categoryName}
+                              </span>
+                              {isActive && (
+                                <span className="text-[10px] text-rose-600 dark:text-rose-400 font-bold">
+                                  (Filtered)
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-center font-mono-numbers text-stone-700 dark:text-stone-300">
+                            {c.modelsCount}
+                          </td>
+                          <td className="py-3 px-4 text-center font-mono-numbers font-semibold text-stone-800 dark:text-stone-200">
+                            {c.remainingStock}
+                          </td>
+                          <td className="py-3 px-4 text-center font-mono-numbers text-stone-800 dark:text-stone-200">
+                            {c.ordersCount}
+                          </td>
+                          <td className="py-3 px-4 text-center font-mono-numbers font-bold text-stone-900 dark:text-stone-100">
+                            {c.soldQty} pcs
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono-numbers font-bold text-stone-900 dark:text-stone-100">
+                            ${c.revenue.toFixed(2)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono-numbers text-rose-700 dark:text-rose-400 font-semibold">
+                            {c.revenueShare.toFixed(1)}%
+                          </td>
+                          {isAdmin && (
+                            <td className="py-3 px-4 text-right font-mono-numbers text-stone-500 dark:text-stone-400">
+                              ${c.cost.toFixed(2)}
+                            </td>
+                          )}
+                          {isAdmin && (
+                            <td className="py-3 px-4 text-right font-mono-numbers font-bold text-emerald-700 dark:text-emerald-400">
+                              +${c.profit.toFixed(2)}
+                            </td>
+                          )}
+                          {isAdmin && (
+                            <td className="py-3 px-4 text-right font-mono-numbers font-semibold text-emerald-800 dark:text-emerald-300">
+                              {c.margin.toFixed(1)}%
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Tab: Selling Out & Comprehensive Product Sales Analysis */}
       {activeReportTab === 'selling_out' && (
         <div className="space-y-4">
           {/* Quick Metrics Bar */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-xs">
+            <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs">
               <span className="text-stone-400 block text-[11px] font-semibold">Active Catalog</span>
-              <span className="text-xl font-bold font-mono-numbers text-stone-900">{products.length} Designs</span>
-              <span className="text-[10px] text-stone-500 block">Dresses in inventory</span>
+              <span className="text-xl font-bold font-mono-numbers text-stone-900 dark:text-stone-100">{categoryScopedSellingOut.length} Designs</span>
+              <span className="text-[10px] text-stone-500 dark:text-stone-400 block">Dresses in inventory</span>
             </div>
 
-            <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-xs">
-              <span className="text-rose-600 block text-[11px] font-semibold flex items-center gap-1">
+            <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs">
+              <span className="text-rose-600 dark:text-rose-400 block text-[11px] font-semibold flex items-center gap-1">
                 <AlertTriangle className="w-3.5 h-3.5" />
                 <span>Sold Out</span>
               </span>
-              <span className="text-xl font-bold font-mono-numbers text-rose-800">
-                {sellingOutReport.filter((p) => p.status === 'soldout').length}
+              <span className="text-xl font-bold font-mono-numbers text-rose-800 dark:text-rose-300">
+                {categoryScopedSellingOut.filter((p) => p.status === 'soldout').length}
               </span>
-              <span className="text-[10px] text-rose-600 block">0 stock remaining</span>
+              <span className="text-[10px] text-rose-600 dark:text-rose-400 block">0 stock remaining</span>
             </div>
 
-            <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-xs">
-              <span className="text-amber-600 block text-[11px] font-semibold flex items-center gap-1">
+            <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs">
+              <span className="text-amber-600 dark:text-amber-400 block text-[11px] font-semibold flex items-center gap-1">
                 <Flame className="w-3.5 h-3.5 text-amber-500" />
                 <span>Selling Fast</span>
               </span>
-              <span className="text-xl font-bold font-mono-numbers text-amber-800">
-                {sellingOutReport.filter((p) => p.status === 'critical').length}
+              <span className="text-xl font-bold font-mono-numbers text-amber-800 dark:text-amber-300">
+                {categoryScopedSellingOut.filter((p) => p.status === 'critical').length}
               </span>
-              <span className="text-[10px] text-amber-600 block">&le; 5 units left</span>
+              <span className="text-[10px] text-amber-600 dark:text-amber-400 block">&le; 5 units left</span>
             </div>
 
-            <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-xs">
-              <span className="text-emerald-600 block text-[11px] font-semibold flex items-center gap-1">
+            <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs">
+              <span className="text-emerald-600 dark:text-emerald-400 block text-[11px] font-semibold flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                 <span>Dresses Sold ({periodSummary.periodLabel})</span>
               </span>
-              <span className="text-xl font-bold font-mono-numbers text-emerald-800">
-                {sellingOutReport.reduce((acc, p) => acc + p.soldQty, 0)} pcs
+              <span className="text-xl font-bold font-mono-numbers text-emerald-800 dark:text-emerald-300">
+                {categoryScopedSellingOut.reduce((acc, p) => acc + p.soldQty, 0)} pcs
               </span>
-              <span className="text-[10px] text-emerald-600 block">
-                ${sellingOutReport.reduce((acc, p) => acc + p.revenue, 0).toFixed(2)} sales
+              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block">
+                ${categoryScopedSellingOut.reduce((acc, p) => acc + p.revenue, 0).toFixed(2)} sales
               </span>
             </div>
           </div>
@@ -1626,34 +2119,38 @@ export const ReportsView: React.FC = () => {
       {/* Tab 4: Profit & Margins Report */}
       {activeReportTab === 'profit' && isAdmin && (
         <div className="space-y-4">
-          <div className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-stone-200 flex items-center justify-between">
+          <div className="bg-white dark:bg-stone-800/90 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-stone-200 dark:border-stone-700 flex items-center justify-between flex-wrap gap-2">
               <div>
-                <h3 className="text-sm font-bold text-stone-900">Profit & Margin Breakdown by Product SKU</h3>
-                <span className="text-xs text-stone-500">Calculated for period: {periodSummary.periodLabel}</span>
+                <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">Profit & Margin Breakdown by Product SKU</h3>
+                <span className="text-xs text-stone-500 dark:text-stone-400">
+                  Calculated for period: {periodSummary.periodLabel}
+                  {selectedCategory !== 'all' ? ` · Category: ${selectedCategory}` : ''}
+                </span>
               </div>
-              <span className="text-xs font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+              <span className="text-xs font-mono font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
                 Total Profit: ${periodSummary.profit.toFixed(2)}
               </span>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-                <thead className="bg-stone-50 border-b border-stone-200 text-stone-500 font-semibold">
+                <thead className="bg-stone-50 dark:bg-stone-900/70 border-b border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 font-semibold">
                   <tr>
                     <th className="py-3 px-4">Product Code</th>
                     <th className="py-3 px-4">Dress Name</th>
+                    <th className="py-3 px-4">{t('product_category')}</th>
                     <th className="py-3 px-4 text-center">Quantity Sold</th>
                     <th className="py-3 px-4 text-right">Revenue</th>
                     <th className="py-3 px-4 text-right">Cost (COGS)</th>
-                    <th className="py-3 px-4 text-right font-bold text-emerald-700">Net Profit</th>
+                    <th className="py-3 px-4 text-right font-bold text-emerald-700 dark:text-emerald-400">Net Profit</th>
                     <th className="py-3 px-4 text-right">Margin %</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-stone-100">
+                <tbody className="divide-y divide-stone-100 dark:divide-stone-700/70">
                   {profitReport.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-stone-400">
+                      <td colSpan={8} className="py-8 text-center text-stone-400">
                         No sales recorded in the selected period.
                       </td>
                     </tr>
@@ -1661,14 +2158,19 @@ export const ReportsView: React.FC = () => {
                     paginatedProfit.map((p) => {
                       const margin = p.cost > 0 ? ((p.profit / p.cost) * 100).toFixed(1) + '%' : '100%';
                       return (
-                        <tr key={p.code} className="hover:bg-stone-50/70">
-                          <td className="py-3 px-4 font-mono font-bold text-rose-950">{p.code}</td>
-                          <td className="py-3 px-4 font-medium text-stone-900">{p.name}</td>
-                          <td className="py-3 px-4 text-center font-mono-numbers font-bold text-stone-800">{p.soldQty} pcs</td>
-                          <td className="py-3 px-4 text-right font-mono-numbers font-bold text-stone-900">${p.revenue.toFixed(2)}</td>
-                          <td className="py-3 px-4 text-right font-mono-numbers text-stone-500">${p.cost.toFixed(2)}</td>
-                          <td className="py-3 px-4 text-right font-mono-numbers font-bold text-emerald-700">+${p.profit.toFixed(2)}</td>
-                          <td className="py-3 px-4 text-right font-mono-numbers font-semibold text-emerald-800">{margin}</td>
+                        <tr key={p.code} className="hover:bg-stone-50/70 dark:hover:bg-stone-700/40">
+                          <td className="py-3 px-4 font-mono font-bold text-rose-950 dark:text-rose-300">{p.code}</td>
+                          <td className="py-3 px-4 font-medium text-stone-900 dark:text-stone-100">{p.name}</td>
+                          <td className="py-3 px-4">
+                            <span className="px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200 text-[11px] font-medium">
+                              {p.category}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-center font-mono-numbers font-bold text-stone-800 dark:text-stone-200">{p.soldQty} pcs</td>
+                          <td className="py-3 px-4 text-right font-mono-numbers font-bold text-stone-900 dark:text-stone-100">${p.revenue.toFixed(2)}</td>
+                          <td className="py-3 px-4 text-right font-mono-numbers text-stone-500 dark:text-stone-400">${p.cost.toFixed(2)}</td>
+                          <td className="py-3 px-4 text-right font-mono-numbers font-bold text-emerald-700 dark:text-emerald-400">+${p.profit.toFixed(2)}</td>
+                          <td className="py-3 px-4 text-right font-mono-numbers font-semibold text-emerald-800 dark:text-emerald-300">{margin}</td>
                         </tr>
                       );
                     })
@@ -1691,31 +2193,35 @@ export const ReportsView: React.FC = () => {
       {/* Tab 5: Best Sellers */}
       {activeReportTab === 'bestsellers' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-stone-200 flex items-center justify-between">
+          <div className="bg-white dark:bg-stone-800/90 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-stone-200 dark:border-stone-700 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-bold text-stone-900">Best Selling Dresses & Sizes</h3>
-                <span className="text-xs text-stone-500">Ranked by volume for period: {periodSummary.periodLabel}</span>
+                <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">Best Selling Dresses & Sizes</h3>
+                <span className="text-xs text-stone-500 dark:text-stone-400">
+                  Ranked by volume for period: {periodSummary.periodLabel}
+                  {selectedCategory !== 'all' ? ` · Category: ${selectedCategory}` : ''}
+                </span>
               </div>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-                <thead className="bg-stone-50 border-b border-stone-200 text-stone-500 font-semibold">
+                <thead className="bg-stone-50 dark:bg-stone-900/70 border-b border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 font-semibold">
                   <tr>
                     <th className="py-3 px-4 w-12 text-center">Rank</th>
                     <th className="py-3 px-4">Product SKU</th>
                     <th className="py-3 px-4">Dress Name</th>
+                    <th className="py-3 px-4">{t('product_category')}</th>
                     <th className="py-3 px-4">Size & Color</th>
                     <th className="py-3 px-4 text-center">Units Sold</th>
                     <th className="py-3 px-4 text-right">Revenue</th>
-                    {isAdmin && <th className="py-3 px-4 text-right font-bold text-emerald-700">Profit</th>}
+                    {isAdmin && <th className="py-3 px-4 text-right font-bold text-emerald-700 dark:text-emerald-400">Profit</th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-stone-100">
+                <tbody className="divide-y divide-stone-100 dark:divide-stone-700/70">
                   {paginatedBestSellers.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-stone-400">
+                      <td colSpan={8} className="py-8 text-center text-stone-400">
                         No sales recorded in the selected period.
                       </td>
                     </tr>
@@ -1723,15 +2229,20 @@ export const ReportsView: React.FC = () => {
                     paginatedBestSellers.map((b, idx) => {
                       const rank = bestsellerPageSize === 'all' ? idx + 1 : (bestsellerPage - 1) * (bestsellerPageSize as number) + idx + 1;
                       return (
-                        <tr key={`${b.code}-${b.size}-${b.color}`} className="hover:bg-stone-50/70">
-                          <td className="py-3 px-4 text-center font-bold text-stone-500">#{rank}</td>
-                          <td className="py-3 px-4 font-mono font-bold text-rose-950">{b.code}</td>
-                          <td className="py-3 px-4 font-medium text-stone-900">{b.name}</td>
-                          <td className="py-3 px-4 font-mono text-stone-600">{b.size} / {b.color}</td>
-                          <td className="py-3 px-4 text-center font-mono-numbers font-bold text-stone-900">{b.soldQty}</td>
-                          <td className="py-3 px-4 text-right font-mono-numbers font-bold text-stone-900">${b.revenue.toFixed(2)}</td>
+                        <tr key={`${b.code}-${b.size}-${b.color}`} className="hover:bg-stone-50/70 dark:hover:bg-stone-700/40">
+                          <td className="py-3 px-4 text-center font-bold text-stone-500 dark:text-stone-400">#{rank}</td>
+                          <td className="py-3 px-4 font-mono font-bold text-rose-950 dark:text-rose-300">{b.code}</td>
+                          <td className="py-3 px-4 font-medium text-stone-900 dark:text-stone-100">{b.name}</td>
+                          <td className="py-3 px-4">
+                            <span className="px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200 text-[11px] font-medium">
+                              {b.category}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-stone-600 dark:text-stone-300">{b.size} / {b.color}</td>
+                          <td className="py-3 px-4 text-center font-mono-numbers font-bold text-stone-900 dark:text-stone-100">{b.soldQty}</td>
+                          <td className="py-3 px-4 text-right font-mono-numbers font-bold text-stone-900 dark:text-stone-100">${b.revenue.toFixed(2)}</td>
                           {isAdmin && (
-                            <td className="py-3 px-4 text-right font-mono-numbers font-bold text-emerald-700">
+                            <td className="py-3 px-4 text-right font-mono-numbers font-bold text-emerald-700 dark:text-emerald-400">
                               +${b.profit.toFixed(2)}
                             </td>
                           )}

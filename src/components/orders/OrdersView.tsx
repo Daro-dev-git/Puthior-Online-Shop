@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useStore } from '../../context/StoreContext';
 import { Order, InventoryTransaction } from '../../types';
 import { EditOrderModal } from './EditOrderModal';
@@ -6,27 +6,19 @@ import {
   Receipt,
   Search,
   Printer,
-  Eye,
   Edit2,
   Calendar,
-  DollarSign,
   Download,
-  CreditCard,
-  Banknote,
-  Truck,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   RefreshCw,
-  Clock,
   Layers,
-  ArrowUpDown,
-  Filter,
   X,
-  Sparkles,
   ShoppingBag,
   Package,
 } from 'lucide-react';
+
+const toLocalDateStr = (d: Date): string => d.toLocaleDateString('en-CA');
 
 export const OrdersView: React.FC = () => {
   const { orders, transactions, setActiveReceiptOrder, isAdmin, showToast, refreshAllHistory } = useStore();
@@ -41,8 +33,8 @@ export const OrdersView: React.FC = () => {
   const [transactionTypeFilter, setTransactionTypeFilter] = useState<string>('all');
 
   // Date Filtering
-  // Presets: 'all', 'today', 'oct21', 'yesterday', 'week', 'month', 'custom'
-  const [datePreset, setDatePreset] = useState<'all' | 'today' | 'oct21' | 'yesterday' | 'week' | 'month' | 'custom'>('all');
+  // Presets: 'all', 'today', 'yesterday', 'week', 'month', 'custom'
+  const [datePreset, setDatePreset] = useState<'all' | 'today' | 'yesterday' | 'week' | 'month' | 'custom'>('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
@@ -54,17 +46,16 @@ export const OrdersView: React.FC = () => {
   const [pageSize, setPageSize] = useState<number | 'all'>(25);
 
   // Modals
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
 
-  // Apply date preset changes
-  const handleSelectDatePreset = (preset: 'all' | 'today' | 'oct21' | 'yesterday' | 'week' | 'month' | 'custom') => {
+  // Apply date preset changes using local calendar dates
+  const handleSelectDatePreset = (preset: 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'custom') => {
     setDatePreset(preset);
     setCurrentPage(1);
 
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
+    const todayStr = toLocalDateStr(now);
 
     if (preset === 'all') {
       setStartDate('');
@@ -72,19 +63,16 @@ export const OrdersView: React.FC = () => {
     } else if (preset === 'today') {
       setStartDate(todayStr);
       setEndDate(todayStr);
-    } else if (preset === 'oct21') {
-      setStartDate('2026-10-21');
-      setEndDate('2026-10-21');
     } else if (preset === 'yesterday') {
       const y = new Date(now);
       y.setDate(y.getDate() - 1);
-      const yStr = y.toISOString().split('T')[0];
+      const yStr = toLocalDateStr(y);
       setStartDate(yStr);
       setEndDate(yStr);
     } else if (preset === 'week') {
       const past7 = new Date(now);
       past7.setDate(past7.getDate() - 7);
-      setStartDate(past7.toISOString().split('T')[0]);
+      setStartDate(toLocalDateStr(past7));
       setEndDate(todayStr);
     } else if (preset === 'month') {
       const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
@@ -134,11 +122,15 @@ export const OrdersView: React.FC = () => {
       if (paymentFilter !== 'all' && o.PaymentMethod !== paymentFilter) return false;
 
       // 3. Date / Date Range Filter
-      const orderDateStr = (o.OrderDate || (o as any).createdAt || '').split('T')[0];
+      const rawDate = o.OrderDate || (o as any).createdAt || '';
+      const orderDateStr = rawDate.split('T')[0];
+      const parsedOrderDate = rawDate ? new Date(rawDate) : null;
+      const localOrderDate = parsedOrderDate && !isNaN(parsedOrderDate.getTime()) ? toLocalDateStr(parsedOrderDate) : '';
+
       if (datePreset === 'today') {
-        const localToday = new Date().toLocaleDateString('en-CA');
+        const localToday = toLocalDateStr(new Date());
         const utcToday = new Date().toISOString().split('T')[0];
-        if (orderDateStr !== localToday && orderDateStr !== utcToday) return false;
+        if (orderDateStr !== localToday && orderDateStr !== utcToday && localOrderDate !== localToday) return false;
       } else {
         if (startDate && orderDateStr < startDate) return false;
         if (endDate && orderDateStr > endDate) return false;
@@ -169,11 +161,15 @@ export const OrdersView: React.FC = () => {
         return false;
       }
 
-      const txDateStr = (t.TransactionDate || (t as any).createdAt || '').split('T')[0];
+      const rawTxDate = t.TransactionDate || (t as any).createdAt || '';
+      const txDateStr = rawTxDate.split('T')[0];
+      const parsedTxDate = rawTxDate ? new Date(rawTxDate) : null;
+      const localTxDate = parsedTxDate && !isNaN(parsedTxDate.getTime()) ? toLocalDateStr(parsedTxDate) : '';
+
       if (datePreset === 'today') {
-        const localToday = new Date().toLocaleDateString('en-CA');
+        const localToday = toLocalDateStr(new Date());
         const utcToday = new Date().toISOString().split('T')[0];
-        if (txDateStr !== localToday && txDateStr !== utcToday) return false;
+        if (txDateStr !== localToday && txDateStr !== utcToday && localTxDate !== localToday) return false;
       } else {
         if (startDate && txDateStr < startDate) return false;
         if (endDate && txDateStr > endDate) return false;
@@ -237,6 +233,14 @@ export const OrdersView: React.FC = () => {
     const start = (currentPage - 1) * pageSize;
     return filteredTransactions.slice(start, start + pageSize);
   }, [filteredTransactions, currentPage, pageSize]);
+
+  // Clamp currentPage when filters/deletions shrink result set
+  useEffect(() => {
+    const activeTotal = activeTab === 'orders' ? totalPages : totalTxPages;
+    if (currentPage > activeTotal) {
+      setCurrentPage(activeTotal);
+    }
+  }, [activeTab, currentPage, totalPages, totalTxPages]);
 
   // Export CSV
   const handleExportCSV = () => {
@@ -555,21 +559,6 @@ export const OrdersView: React.FC = () => {
               Today
             </button>
 
-            {/* Special Oct 21 Presets for restoring & validating data on 21 */}
-            <button
-              type="button"
-              onClick={() => handleSelectDatePreset('oct21')}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer flex items-center gap-1 ${
-                datePreset === 'oct21' || (startDate === '2026-10-21' && endDate === '2026-10-21')
-                  ? 'bg-amber-600 text-white font-bold shadow-xs'
-                  : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
-              }`}
-              title="Filter exactly to October 21 (Restored Data Verification)"
-            >
-              <Sparkles className="w-3 h-3 text-amber-500" />
-              <span>Oct 21 (Restored)</span>
-            </button>
-
             <button
               type="button"
               onClick={() => handleSelectDatePreset('yesterday')}
@@ -695,11 +684,6 @@ export const OrdersView: React.FC = () => {
                   : `${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, filteredOrders.length)}`}
               </strong>{' '}
               of <strong className="text-stone-900 font-mono-numbers">{filteredOrders.length}</strong> orders
-              {datePreset === 'oct21' && (
-                <span className="ml-2 px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[11px]">
-                  All October 21 Orders Restored & Verified
-                </span>
-              )}
             </div>
 
             {/* Page Size & Expand Options */}
@@ -778,18 +762,17 @@ export const OrdersView: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  paginatedOrders.map((order, index) => {
+                  paginatedOrders.map((order) => {
                     const isExpanded = expandedOrderIds.has(order.OrderID);
                     const totalItemsCount = (order.Items || []).reduce((acc, i) => acc + (i.Quantity || 0), 0);
                     const orderDateStr = order.OrderDate || (order as any).createdAt || '';
-                    const isOct21 = orderDateStr.startsWith('2026-10-21');
 
                     return (
                       <React.Fragment key={order.OrderID}>
                         <tr
                           className={`hover:bg-rose-50/40 transition-colors cursor-pointer ${
                             isExpanded ? 'bg-rose-50/30 font-medium' : ''
-                          } ${isOct21 ? 'bg-amber-50/20' : ''}`}
+                          }`}
                           onClick={() => toggleRowExpand(order.OrderID)}
                         >
                           <td className="py-3 px-3 text-center text-stone-400">
@@ -811,11 +794,6 @@ export const OrdersView: React.FC = () => {
                           <td className="py-3 px-3 font-mono font-bold text-rose-950">
                             <div className="flex items-center gap-1.5">
                               <span>{order.OrderID}</span>
-                              {isOct21 && (
-                                <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-100 text-amber-800 font-bold">
-                                  Oct 21
-                                </span>
-                              )}
                             </div>
                           </td>
                           <td className="py-3 px-3 font-mono text-stone-600 text-[11px]">

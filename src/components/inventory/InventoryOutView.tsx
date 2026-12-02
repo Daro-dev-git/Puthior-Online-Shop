@@ -27,7 +27,7 @@ export const InventoryOutView: React.FC = () => {
 
   const [editingTransaction, setEditingTransaction] = useState<InventoryTransaction | null>(null);
 
-  const [productCode, setProductCode] = useState<string>('GD001');
+  const [productCode, setProductCode] = useState<string>(products[0]?.ProductCode || '');
   const [size, setSize] = useState<string>('');
   const [color, setColor] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(1);
@@ -36,7 +36,14 @@ export const InventoryOutView: React.FC = () => {
   >('Damaged');
   const [referenceName, setReferenceName] = useState<string>('Quality Inspection');
   const [notes, setNotes] = useState<string>('Fabric defect noted during packing');
-  const [date, setDate] = useState<string>('2026-10-04');
+  const [date, setDate] = useState<string>(() => new Date().toLocaleDateString('en-CA'));
+
+  // Sync default productCode if selected product does not exist in catalog
+  useEffect(() => {
+    if (products.length > 0 && (!productCode || !products.some((p) => p.ProductCode === productCode))) {
+      setProductCode(products[0].ProductCode);
+    }
+  }, [products, productCode]);
 
   // Load available sizes
   const availableSizes = useMemo(() => {

@@ -36,7 +36,9 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({ onClose }) => 
   // Step 1 Form fields
   const [productCode, setProductCode] = useState('');
   const [productName, setProductName] = useState('');
-  const [dressTypeId, setDressTypeId] = useState(dressTypes[0]?.DressTypeID || '');
+  const [dressTypeId, setDressTypeId] = useState(
+    () => dressTypes.find((d) => d.Status === 'active')?.DressTypeID || dressTypes[0]?.DressTypeID || ''
+  );
   const [brand, setBrand] = useState('Girl Dress Shop');
   const [description, setDescription] = useState('');
   const [mainImageUrl, setMainImageUrl] = useState('');
@@ -252,11 +254,17 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({ onClose }) => 
       ProductCode: cleanCode,
     }));
 
+    const resolvedDressTypeId =
+      dressTypeId ||
+      dressTypes.find((d) => d.Status === 'active')?.DressTypeID ||
+      dressTypes[0]?.DressTypeID ||
+      '';
+
     const result = addProduct({
       ProductCode: cleanCode,
       ProductName: productName.trim(),
       Description: description.trim(),
-      DressTypeID: dressTypeId,
+      DressTypeID: resolvedDressTypeId,
       Brand: brand.trim(),
       Status: 'active',
       Images: images,
@@ -344,17 +352,23 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({ onClose }) => 
                     Dress Type / Category <span className="text-rose-500">*</span>
                   </label>
                   <select
-                    value={dressTypeId}
+                    value={
+                      dressTypeId ||
+                      dressTypes.find((d) => d.Status === 'active')?.DressTypeID ||
+                      dressTypes[0]?.DressTypeID ||
+                      ''
+                    }
                     onChange={(e) => setDressTypeId(e.target.value)}
                     className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-lg text-xs focus:ring-1 focus:ring-rose-500 focus:bg-white"
                   >
-                    {dressTypes
-                      .filter((d) => d.Status === 'active')
-                      .map((d) => (
-                        <option key={d.DressTypeID} value={d.DressTypeID}>
-                          {d.Name}
-                        </option>
-                      ))}
+                    {(dressTypes.some((d) => d.Status === 'active')
+                      ? dressTypes.filter((d) => d.Status === 'active')
+                      : dressTypes
+                    ).map((d) => (
+                      <option key={d.DressTypeID} value={d.DressTypeID}>
+                        {d.Name}
+                      </option>
+                    ))}
                   </select>
                 </div>
 

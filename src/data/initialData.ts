@@ -51,6 +51,7 @@ export const INITIAL_DRESS_TYPES: DressType[] = [
   { DressTypeID: 'dt-long', Name: 'Long Dress', Description: 'Full-length graceful evening and formal banquet gowns', Status: 'active' },
   { DressTypeID: 'dt-short', Name: 'Short Dress', Description: 'Knee-length playful dresses for dance and festive movement', Status: 'active' },
   { DressTypeID: 'dt-school', Name: 'School Dress', Description: 'Refined pleated pinafores and smart everyday academy dresses', Status: 'active' },
+  { DressTypeID: 'dt-1791106980171', Name: 'ប៊ូរ', Description: 'រ៉ូប និងឈុតម៉ូតប៊ូរ (Bow Dress)', Status: 'active' },
 ];
 
 export const INITIAL_PRICE_CATEGORIES: PriceCategory[] = [

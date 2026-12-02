@@ -40,6 +40,7 @@ import {
   subscribeTransactions,
   subscribeCustomers,
   subscribeUsers,
+  subscribeDressTypes,
   loadStaticCollectionCacheFirst,
   loadSettingsCacheFirst,
   saveProductToFirestore,
@@ -280,6 +281,7 @@ const StoreContext = createContext<StoreContextType | undefined>(undefined);
 const SESSION_STORAGE_KEY = 'gds_active_user_session';
 const TOMBSTONE_PRODUCTS_KEY = 'gds_tombstone_products';
 const TOMBSTONE_VARIANTS_KEY = 'gds_tombstone_variants';
+const TOMBSTONE_DRESS_TYPES_KEY = 'gds_tombstone_dress_types';
 
 export const getTombstonedProductIds = (): Set<string> => {
   try {
@@ -317,6 +319,68 @@ export const addTombstonedVariantId = (variantId: string) => {
   } catch {}
 };
 
+export const getTombstonedDressTypeIds = (): Set<string> => {
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem(TOMBSTONE_DRESS_TYPES_KEY) : null;
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Set();
+  }
+};
+
+export const addTombstonedDressTypeId = (dressTypeId: string) => {
+  try {
+    if (typeof window === 'undefined') return;
+    const set = getTombstonedDressTypeIds();
+    set.add(dressTypeId);
+    localStorage.setItem(TOMBSTONE_DRESS_TYPES_KEY, JSON.stringify(Array.from(set)));
+  } catch {}
+};
+
+const reconcileDressTypes = (list: DressType[]): DressType[] => {
+  const tombstones = getTombstonedDressTypeIds();
+  const map = new Map<string, DressType>();
+
+  (list || []).forEach((dt) => {
+    if (dt && dt.DressTypeID && !tombstones.has(dt.DressTypeID)) {
+      map.set(dt.DressTypeID, dt);
+    }
+  });
+
+  // Ensure any built-in/restored category (e.g. dt-1791106980171 / ប៊ូរ) is available unless explicitly deleted
+  INITIAL_DRESS_TYPES.forEach((initDt) => {
+    if (!tombstones.has(initDt.DressTypeID) && !map.has(initDt.DressTypeID)) {
+      map.set(initDt.DressTypeID, initDt);
+    }
+  });
+
+  return Array.from(map.values());
+};
+
+const initialProductCategoryLookup = (() => {
+  const byId = new Map<string, string>();
+  const byCode = new Map<string, string>();
+  INITIAL_PRODUCTS.forEach((p) => {
+    if (p.ProductID && p.DressTypeID) byId.set(p.ProductID, p.DressTypeID);
+    if (p.ProductCode && p.DressTypeID) byCode.set(p.ProductCode.trim().toUpperCase(), p.DressTypeID);
+  });
+  return { byId, byCode };
+})();
+
+const resolveProductDressTypeId = (p: Partial<Product>): string => {
+  if (p.DressTypeID && String(p.DressTypeID).trim()) {
+    return String(p.DressTypeID).trim();
+  }
+  if (p.ProductID && initialProductCategoryLookup.byId.has(p.ProductID)) {
+    return initialProductCategoryLookup.byId.get(p.ProductID)!;
+  }
+  const codeKey = String(p.ProductCode || '').trim().toUpperCase();
+  if (codeKey && initialProductCategoryLookup.byCode.has(codeKey)) {
+    return initialProductCategoryLookup.byCode.get(codeKey)!;
+  }
+  return INITIAL_DRESS_TYPES[0]?.DressTypeID || 'dt-party';
+};
+
 export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // Navigation & View state
   const [currentView, setCurrentView] = useState<string>('dashboard');
@@ -339,6 +403,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           const deletedSet = new Set([...(p.DeletedVariantIDs || []), ...Array.from(variantTombstones)]);
           return {
             ...p,
+            DressTypeID: resolveProductDressTypeId(p),
             DeletedVariantIDs: Array.from(deletedSet),
             Variants: (p.Variants || []).filter((v) => !deletedSet.has(v.VariantID)),
           };
@@ -350,9 +415,16 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [dressTypes, setDressTypes] = useState<DressType[]>(() => {
     try {
       const cached = localStorage.getItem('gds_cached_dress_types');
-      return cached ? JSON.parse(cached) : INITIAL_DRESS_TYPES;
+      const parsed: DressType[] = cached ? JSON.parse(cached) : INITIAL_DRESS_TYPES;
+      const reconciled = reconcileDressTypes(Array.isArray(parsed) ? parsed : INITIAL_DRESS_TYPES);
+      if (cached && reconciled.length !== parsed.length) {
+        try {
+          localStorage.setItem('gds_cached_dress_types', JSON.stringify(reconciled));
+        } catch {}
+      }
+      return reconciled;
     } catch {
-      return INITIAL_DRESS_TYPES;
+      return reconcileDressTypes(INITIAL_DRESS_TYPES);
     }
   });
   const [sizes, setSizes] = useState<SizeItem[]>(() => {
@@ -502,7 +574,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
   });
 
-  const role: UserRole = currentUser?.role || 'admin';
+  const role: UserRole = currentUser?.role || 'sales_staff';
   const isAdmin = role === 'admin';
 
   // Active Sessions Tracking
@@ -622,6 +694,25 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     return () => clearInterval(interval);
   }, [currentUser, currentView, getOrCreateSessionId, getDeviceAndBrowserInfo]);
 
+  // Logout handler (memoized for stable session termination callbacks)
+  const logout = useCallback(() => {
+    try {
+      const mySid = getOrCreateSessionId();
+      setActiveSessions((prev) => {
+        const filtered = prev.filter((s) => s.sessionId !== mySid);
+        try {
+          localStorage.setItem('gds_active_sessions', JSON.stringify(filtered));
+        } catch {}
+        return filtered;
+      });
+    } catch {}
+    setCurrentUser(null);
+    try {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {}
+    showToast(language === 'km' ? 'បានចាកចេញដោយជោគជ័យ' : 'Signed out successfully', 'info');
+  }, [getOrCreateSessionId, language]);
+
   // Session termination functions
   const terminateSession = useCallback(
     async (sessionId: string): Promise<{ success: boolean; error?: string }> => {
@@ -643,7 +734,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       showToast(language === 'km' ? 'បានបញ្ចប់សម័យកាលដោយជោគជ័យ' : 'Session terminated successfully');
       return { success: true };
     },
-    [getOrCreateSessionId, language]
+    [getOrCreateSessionId, language, logout]
   );
 
   const terminateAllOtherSessions = useCallback(
@@ -691,7 +782,19 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     loadStaticCollectionCacheFirst<DressType>('dress_types', 'gds_cached_dress_types', INITIAL_DRESS_TYPES)
       .then((list) => {
         if (list && list.length > 0) {
-          setDressTypes((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list));
+          const existingIds = new Set(list.map((d) => d.DressTypeID));
+          const reconciled = reconcileDressTypes(list);
+          const tombstones = getTombstonedDressTypeIds();
+          // Backfill any newly restored built-in category (e.g. dt-1791106980171 / ប៊ូរ) into Firestore & cache
+          INITIAL_DRESS_TYPES.forEach((initDt) => {
+            if (!existingIds.has(initDt.DressTypeID) && !tombstones.has(initDt.DressTypeID)) {
+              saveDressTypeToFirestore(initDt).catch(() => {});
+            }
+          });
+          try {
+            localStorage.setItem('gds_cached_dress_types', JSON.stringify(reconciled));
+          } catch {}
+          setDressTypes((prev) => (JSON.stringify(prev) === JSON.stringify(reconciled) ? prev : reconciled));
         }
       })
       .catch(() => {});
@@ -725,8 +828,34 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       })
       .catch(() => {});
 
-    // Dynamic collections: Subscribe with strict limits (products <= 30, orders <= 25, tx <= 25, cust <= 25)
+    // Dynamic collections: Subscribe with strict limits
     const unsubs: Array<() => void> = [];
+
+    // Sync dress_types live (cache-first + Firestore) so custom categories like "ប៊ូរ" stay up-to-date
+    unsubs.push(
+      subscribeDressTypes((list) => {
+        if (list && list.length > 0) {
+          setDressTypes((prev) => {
+            const tombstones = getTombstonedDressTypeIds();
+            const mergedMap = new Map<string, DressType>();
+            prev.forEach((dt) => {
+              if (!tombstones.has(dt.DressTypeID)) mergedMap.set(dt.DressTypeID, dt);
+            });
+            list.forEach((dt) => {
+              if (!tombstones.has(dt.DressTypeID)) mergedMap.set(dt.DressTypeID, dt);
+            });
+            const merged = reconcileDressTypes(Array.from(mergedMap.values()));
+            if (JSON.stringify(prev) === JSON.stringify(merged)) {
+              return prev;
+            }
+            try {
+              localStorage.setItem('gds_cached_dress_types', JSON.stringify(merged));
+            } catch {}
+            return merged;
+          });
+        }
+      })
+    );
 
     // Listen to Firebase Quota status
     unsubs.push(
@@ -774,6 +903,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
               const incoming: Product = {
                 ...incomingRaw,
+                DressTypeID: resolveProductDressTypeId(incomingRaw),
                 DeletedVariantIDs: Array.from(deletedIds),
                 Variants: filteredVariants,
               };
@@ -893,7 +1023,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       }, undefined, 2000)
     );
 
-    // 5. Users (cache prioritized)
+    // 5. Users (cache prioritized & session-stable)
     unsubs.push(
       subscribeUsers((list) => {
         if (list.length > 0) {
@@ -906,14 +1036,34 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             } catch {}
             return list;
           });
-          // Session validation: If current user was deleted or deactivated, log out
+          // Session validation: Only log out if explicitly deactivated or verified removed; avoid object churn
           setCurrentUser((current) => {
             if (!current) return null;
-            const found = list.find((u) => u.userId === current.userId || u.userNumber === current.userNumber);
-            if (!found || found.status === 'inactive') {
-              localStorage.removeItem(SESSION_STORAGE_KEY);
+            const curNum = String(current.userNumber || '').trim().toLowerCase();
+            const found = list.find(
+              (u) =>
+                u.userId === current.userId ||
+                (curNum && String(u.userNumber || '').trim().toLowerCase() === curNum)
+            );
+            if (!found) {
+              // If user was explicitly removed by admin in full list, end session
+              try {
+                localStorage.removeItem(SESSION_STORAGE_KEY);
+              } catch {}
               return null;
             }
+            if (found.status === 'inactive') {
+              try {
+                localStorage.removeItem(SESSION_STORAGE_KEY);
+              } catch {}
+              return null;
+            }
+            if (JSON.stringify(current) === JSON.stringify(found)) {
+              return current;
+            }
+            try {
+              localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(found));
+            } catch {}
             return found;
           });
         }
@@ -931,65 +1081,107 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     };
   }, []);
 
-  // Login handler with robust user ID / number / email & password validation (succeeds reliably on 1st attempt)
+  // Login handler with robust validation, deduplication, and offline/quota resilience
   const loginWithNumber = async (
     userNumber: string,
     pass: string
   ): Promise<{ success: boolean; error?: string }> => {
-    const cleanNum = userNumber.trim().toLowerCase();
-    const cleanPass = pass.trim();
+    const cleanNum = String(userNumber || '').trim().toLowerCase();
+    const rawPass = String(pass || '');
+    const cleanPass = rawPass.trim();
 
-    // 1. Gather all local candidates from current state, cached storage, and initial users
+    if (!cleanNum) {
+      return {
+        success: false,
+        error:
+          language === 'km'
+            ? 'សូមបញ្ចូលលេខសម្គាល់គណនី ឬឈ្មោះបុគ្គលិក។'
+            : 'Please enter your assigned User Number or Staff ID.',
+      };
+    }
+
+    if (!rawPass) {
+      return {
+        success: false,
+        error:
+          language === 'km'
+            ? 'សូមបញ្ចូលពាក្យសម្ងាត់របស់អ្នក។'
+            : 'Please enter your password.',
+      };
+    }
+
+    // 1. Gather and deduplicate local candidates: live `users` > `gds_cached_users` > `INITIAL_USERS`
     let cachedUsers: AppUser[] = [];
     try {
       const saved = localStorage.getItem('gds_cached_users');
-      if (saved) cachedUsers = JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) cachedUsers = parsed;
+      }
     } catch {}
 
-    const localPool = [...users, ...cachedUsers, ...INITIAL_USERS];
+    const dedupUsers = (pool: AppUser[]): AppUser[] => {
+      const map = new Map<string, AppUser>();
+      pool.forEach((u) => {
+        if (!u) return;
+        const key = u.userId || `num:${String(u.userNumber || '').trim().toLowerCase()}`;
+        if (key && !map.has(key)) {
+          map.set(key, u);
+        }
+      });
+      return Array.from(map.values());
+    };
 
-    const matchUser = (u: AppUser) => {
+    const localPool = dedupUsers([...users, ...cachedUsers, ...INITIAL_USERS]);
+
+    const matchUser = (u: AppUser): number => {
       const uNum = String(u.userNumber || '').trim().toLowerCase();
       const uId = String(u.userId || '').trim().toLowerCase();
       const uEmail = String(u.email || '').trim().toLowerCase();
       const uName = String(u.name || '').trim().toLowerCase();
-      const uPhone = String(u.phone || '').trim();
+      const uPhone = String(u.phone || '').trim().toLowerCase();
 
-      return (
-        uNum === cleanNum ||
-        uId === cleanNum ||
-        (cleanNum.length >= 3 && uEmail === cleanNum) ||
-        (cleanNum.length >= 1 && uName === cleanNum) ||
-        (cleanNum.length >= 2 && uPhone === cleanNum) ||
-        (cleanNum === 'admin' && u.role === 'admin')
-      );
+      if (uNum && uNum === cleanNum) return 5;
+      if (uId && uId === cleanNum) return 4;
+      if (cleanNum.length >= 3 && uEmail && uEmail === cleanNum) return 3;
+      if (cleanNum.length >= 2 && uPhone && uPhone === cleanNum) return 2;
+      if (cleanNum.length >= 1 && uName && uName === cleanNum) return 2;
+      if (cleanNum === 'admin' && u.role === 'admin') return 1;
+      return 0;
     };
 
-    // 2. Check password match (handles string conversions, trimmed and raw passwords)
-    const isPasswordMatch = (u: AppUser) => {
+    const isPasswordMatch = (u: AppUser): boolean => {
       const dbPass = String(u.password || '');
-      return Boolean(dbPass && (dbPass.trim() === cleanPass || dbPass === pass));
+      if (!dbPass) return false;
+      return dbPass === rawPass || (cleanPass.length > 0 && dbPass.trim() === cleanPass);
     };
 
-    const matchingCandidates = localPool.filter(matchUser);
-    // Prioritize candidates where password matches
-    let userExists = matchingCandidates.find(isPasswordMatch) || matchingCandidates[0];
+    const findBestMatch = (pool: AppUser[]): AppUser | undefined => {
+      const scored = pool
+        .map((u) => ({ user: u, score: matchUser(u) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score);
 
-    // 3. If user is not found locally OR password does not match local cached version,
-    // immediately query Firestore directly so first-attempt login never fails due to async subscription delay!
+      if (scored.length === 0) return undefined;
+      const validPassMatch = scored.find((x) => isPasswordMatch(x.user));
+      return validPassMatch ? validPassMatch.user : scored[0].user;
+    };
+
+    let userExists = findBestMatch(localPool);
+
+    // 2. If user not found locally OR password doesn't match locally, query Firestore/persistent cache directly
     if (!userExists || !isPasswordMatch(userExists)) {
       try {
         const freshUsers = await fetchAllUsersDirectly();
         if (freshUsers.length > 0) {
-          // Update in-memory state and cache with fresh users
+          const mergedRemote = dedupUsers([...freshUsers, ...localPool]);
           setUsers(freshUsers);
           try {
             localStorage.setItem('gds_cached_users', JSON.stringify(freshUsers));
           } catch {}
-          const remoteMatches = freshUsers.filter(matchUser);
-          const remoteValid = remoteMatches.find(isPasswordMatch) || remoteMatches[0];
-          if (remoteValid) {
-            userExists = remoteValid;
+          const remoteCandidate = findBestMatch(mergedRemote);
+          if (remoteCandidate) {
+            userExists = remoteCandidate;
           }
         }
       } catch (err) {
@@ -1000,53 +1192,62 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     if (!userExists) {
       return {
         success: false,
-        error: `User ID or Number "${userNumber}" not found in database. New staff accounts must be created by the Administrator.`,
+        error:
+          language === 'km'
+            ? `រកមិនឃើញលេខសម្គាល់ "${userNumber}" នៅក្នុងប្រព័ន្ធទេ។ សូមទាក់ទងអ្នកគ្រប់គ្រងដើម្បីបង្កើតគណនី។`
+            : `User ID or Number "${userNumber}" not found in database. New staff accounts must be created by the Administrator.`,
       };
     }
 
     if (!isPasswordMatch(userExists)) {
       return {
         success: false,
-        error: `Incorrect password for User #${userExists.userNumber} (${userExists.name}). Please check your password and try again.`,
+        error:
+          language === 'km'
+            ? `ពាក្យសម្ងាត់មិនត្រឹមត្រូវសម្រាប់គណនី #${userExists.userNumber} (${userExists.name})។ សូមពិនិត្យម្តងទៀត។`
+            : `Incorrect password for User #${userExists.userNumber} (${userExists.name}). Please check your password and try again.`,
       };
     }
 
     if (userExists.status === 'inactive') {
       return {
         success: false,
-        error: `This account (#${userExists.userNumber}) has been deactivated. Please contact the administrator.`,
+        error:
+          language === 'km'
+            ? `គណនី (#${userExists.userNumber}) ត្រូវបានផ្អាកដំណើរការ។ សូមទាក់ទងអ្នកគ្រប់គ្រង។`
+            : `This account (#${userExists.userNumber}) has been deactivated. Please contact the administrator.`,
       };
     }
 
-    // Update lastLogin
+    // Update lastLogin and keep local caches synchronized
     const updatedUser: AppUser = {
       ...userExists,
       lastLogin: new Date().toISOString(),
     };
 
     setCurrentUser(updatedUser);
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(updatedUser));
-    saveUserToFirestore(updatedUser).catch(console.error);
-
-    showToast(`Welcome back, ${updatedUser.name}! (${updatedUser.role === 'admin' ? 'Administrator' : 'Sales Staff'})`);
-    return { success: true };
-  };
-
-  // Logout handler
-  const logout = () => {
     try {
-      const mySid = getOrCreateSessionId();
-      setActiveSessions((prev) => {
-        const filtered = prev.filter((s) => s.sessionId !== mySid);
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(updatedUser));
+      setUsers((prev) => {
+        const existsInPrev = prev.some((u) => u.userId === updatedUser.userId);
+        const next = existsInPrev
+          ? prev.map((u) => (u.userId === updatedUser.userId ? updatedUser : u))
+          : [...prev, updatedUser];
         try {
-          localStorage.setItem('gds_active_sessions', JSON.stringify(filtered));
+          localStorage.setItem('gds_cached_users', JSON.stringify(next));
         } catch {}
-        return filtered;
+        return next;
       });
     } catch {}
-    setCurrentUser(null);
-    localStorage.removeItem(SESSION_STORAGE_KEY);
-    showToast(language === 'km' ? 'បានចាកចេញដោយជោគជ័យ' : 'Signed out successfully', 'info');
+
+    saveUserToFirestore(updatedUser).catch(() => {});
+
+    showToast(
+      language === 'km'
+        ? `សូមស្វាគមន៍ការត្រឡប់មកវិញ, ${updatedUser.name}!`
+        : `Welcome back, ${updatedUser.name}! (${updatedUser.role === 'admin' ? 'Administrator' : 'Sales Staff'})`
+    );
+    return { success: true };
   };
 
   // Staff Account Management
@@ -1199,7 +1400,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   // Helper Lookups (memoized with useCallback to maintain stable reference identity)
   const getDressTypeName = useCallback((id: string): string => {
-    const found = dressTypes.find((dt) => dt.DressTypeID === id);
+    const found = dressTypes.find((dt) => dt.DressTypeID === id) || INITIAL_DRESS_TYPES.find((dt) => dt.DressTypeID === id);
     return found ? found.Name : 'Girl Dress';
   }, [dressTypes]);
 
@@ -2717,19 +2918,38 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       ...type,
       DressTypeID: `dt-${Date.now()}`,
     };
-    setDressTypes((prev) => [...prev, newType]);
+    setDressTypes((prev) => {
+      const next = [...prev, newType];
+      try {
+        localStorage.setItem('gds_cached_dress_types', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
     saveDressTypeToFirestore(newType).catch(console.error);
     showToast(`Dress type "${newType.Name}" added.`);
   };
 
   const updateDressType = (type: DressType) => {
-    setDressTypes((prev) => prev.map((dt) => (dt.DressTypeID === type.DressTypeID ? type : dt)));
+    setDressTypes((prev) => {
+      const next = prev.map((dt) => (dt.DressTypeID === type.DressTypeID ? type : dt));
+      try {
+        localStorage.setItem('gds_cached_dress_types', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
     saveDressTypeToFirestore(type).catch(console.error);
     showToast(`Dress type "${type.Name}" updated.`);
   };
 
   const deleteDressType = (id: string) => {
-    setDressTypes((prev) => prev.filter((dt) => dt.DressTypeID !== id));
+    addTombstonedDressTypeId(id);
+    setDressTypes((prev) => {
+      const next = prev.filter((dt) => dt.DressTypeID !== id);
+      try {
+        localStorage.setItem('gds_cached_dress_types', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
     deleteDressTypeFromFirestore(id).catch(console.error);
     showToast('Dress type removed.');
   };

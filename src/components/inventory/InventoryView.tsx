@@ -35,6 +35,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenRestock, onO
       variantId: string;
       productCode: string;
       productName: string;
+      dressTypeId: string;
       dressTypeName: string;
       size: string;
       color: string;
@@ -67,6 +68,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenRestock, onO
           variantId: v.VariantID,
           productCode: p.ProductCode,
           productName: p.ProductName,
+          dressTypeId: p.DressTypeID,
           dressTypeName: typeName,
           size: v.Size,
           color: v.Color,
@@ -85,7 +87,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenRestock, onO
   // Filtered rows
   const filteredVariants = useMemo(() => {
     return allVariants.filter((row) => {
-      if (selectedType !== 'all' && row.dressTypeName !== selectedType) {
+      if (selectedType !== 'all' && row.dressTypeId !== selectedType) {
         return false;
       }
 
@@ -263,7 +265,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ onOpenRestock, onO
             >
               <option value="all">All Dress Types ({dressTypes.length})</option>
               {dressTypes.map((dt) => (
-                <option key={dt.DressTypeID} value={dt.Name}>
+                <option key={dt.DressTypeID} value={dt.DressTypeID}>
                   {dt.Name}
                 </option>
               ))}

@@ -1,37 +1,88 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useStore } from '../../context/StoreContext';
-import { Lock, User, Sparkles, ArrowRight, Eye, EyeOff, AlertCircle } from 'lucide-react';
+import { Lock, User, Sparkles, ArrowRight, Eye, EyeOff, AlertCircle, ShieldAlert } from 'lucide-react';
 
 export const LoginScreen: React.FC = () => {
-  const { loginWithNumber, settings, language, setLanguage, t } = useStore();
+  const { loginWithNumber, settings, language, setLanguage, t, users } = useStore();
   const [userNumber, setUserNumber] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ userNumber?: string; password?: string }>({});
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const hasPasswordSpaces = password.length > 0 && password !== password.trim();
+
+  // Derive active staff quick-select accounts from live/cached users (never exposing passwords)
+  const quickUsers = useMemo(() => {
+    const seen = new Set<string>();
+    const active = (users || [])
+      .filter((u) => u && u.status !== 'inactive' && String(u.userNumber || '').trim() !== '')
+      .filter((u) => {
+        const key = String(u.userNumber).trim().toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .sort((a, b) =>
+        String(a.userNumber).localeCompare(String(b.userNumber), undefined, { numeric: true, sensitivity: 'base' })
+      )
+      .slice(0, 6);
+
+    if (active.length === 0) {
+      return [
+        { userId: 'fallback-1001', userNumber: '1001', name: 'Admin', role: 'admin' as const },
+      ];
+    }
+    return active;
+  }, [users]);
+
+  const handleKeyEvent = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (typeof e.getModifierState === 'function') {
+      setCapsLockOn(e.getModifierState('CapsLock'));
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     setErrorMsg(null);
+    const nextFieldErrors: { userNumber?: string; password?: string } = {};
 
     const trimmedNumber = userNumber.trim();
     if (!trimmedNumber) {
-      setErrorMsg(language === 'km' ? 'សូមបញ្ចូលលេខសម្គាល់គណនី ឬឈ្មោះបុគ្គលិក' : 'Please enter your assigned User Number or Staff ID');
-      return;
+      nextFieldErrors.userNumber = t('err_user_number_required');
     }
     if (!password) {
-      setErrorMsg(language === 'km' ? 'សូមបញ្ចូលពាក្យសម្ងាត់' : 'Please enter your password');
+      nextFieldErrors.password = t('err_password_required');
+    }
+
+    if (nextFieldErrors.userNumber || nextFieldErrors.password) {
+      setFieldErrors(nextFieldErrors);
+      setErrorMsg(nextFieldErrors.userNumber || nextFieldErrors.password || null);
       return;
     }
 
+    setFieldErrors({});
     setIsSubmitting(true);
     try {
       const res = await loginWithNumber(trimmedNumber, password);
       if (!res.success) {
-        setErrorMsg(res.error || 'Authentication failed. Please verify your credentials.');
+        setErrorMsg(
+          res.error ||
+            (language === 'km'
+              ? 'ការផ្ទៀងផ្ទាត់បរាជ័យ។ សូមពិនិត្យលេខសម្គាល់ និងពាក្យសម្ងាត់។'
+              : 'Authentication failed. Please verify your credentials.')
+        );
       }
     } catch {
-      setErrorMsg('An unexpected error occurred while validating credentials with the cloud database.');
+      setErrorMsg(
+        language === 'km'
+          ? 'មានបញ្ហាក្នុងការផ្ទៀងផ្ទាត់ព័ត៌មាន។ សូមព្យាយាមម្តងទៀត។'
+          : 'An unexpected error occurred while validating credentials. Please try again.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -85,14 +136,14 @@ export const LoginScreen: React.FC = () => {
         {/* Login Box */}
         <div className="bg-stone-800/90 backdrop-blur-xl border border-stone-700/80 rounded-2xl shadow-2xl p-6 sm:p-8">
           <div className="mb-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-semibold text-white">Sign In</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xl font-semibold text-white">{t('sign_in')}</h2>
               <span className="text-[11px] text-pink-400 font-medium px-2 py-0.5 rounded-full bg-pink-950/60 border border-pink-800/50">
-                Authorized Access
+                {t('authorized_access')}
               </span>
             </div>
             <p className="text-xs text-stone-400 mt-1">
-              Enter your assigned User Number and Password to access the inventory and sales terminal.
+              {t('login_subtitle')}
             </p>
           </div>
 
@@ -103,7 +154,9 @@ export const LoginScreen: React.FC = () => {
               <div className="leading-relaxed">
                 <div>{errorMsg}</div>
                 <div className="text-[10px] text-red-400 mt-1">
-                  Tip: Check your User ID (e.g. 1001, 1002, 1003) or Staff Name, and verify uppercase/lowercase in your password.
+                  {language === 'km'
+                    ? 'គន្លឹះ៖ សូមពិនិត្យលេខសម្គាល់ (ឧ. 1001, 1002, 1003) ឬឈ្មោះបុគ្គលិក និងអក្សរធំ/តូចនៃពាក្យសម្ងាត់។'
+                    : 'Tip: Check your User ID (e.g. 1001, 1002, 1003) or Staff Name, and verify uppercase/lowercase in your password.'}
                 </div>
               </div>
             </div>
@@ -112,61 +165,40 @@ export const LoginScreen: React.FC = () => {
           {/* Quick Staff Account Selector */}
           <div className="mb-4">
             <span className="text-[11px] text-stone-400 font-medium block mb-1.5">
-              Select Staff Account:
+              {t('select_staff_account')}
             </span>
             <div className="grid grid-cols-3 gap-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setUserNumber('1001');
-                  setErrorMsg(null);
-                }}
-                className={`px-2 py-1.5 rounded-lg border text-left transition-all ${
-                  userNumber.trim() === '1001'
-                    ? 'bg-pink-950/70 border-pink-500 text-pink-200 ring-1 ring-pink-500/50'
-                    : 'bg-stone-900/60 border-stone-700 text-stone-300 hover:bg-stone-700/60 hover:text-white'
-                }`}
-              >
-                <div className="font-mono font-bold text-[11px]">#1001</div>
-                <div className="text-[10px] text-stone-400 truncate">Admin</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setUserNumber('1002');
-                  setErrorMsg(null);
-                }}
-                className={`px-2 py-1.5 rounded-lg border text-left transition-all ${
-                  userNumber.trim() === '1002'
-                    ? 'bg-pink-950/70 border-pink-500 text-pink-200 ring-1 ring-pink-500/50'
-                    : 'bg-stone-900/60 border-stone-700 text-stone-300 hover:bg-stone-700/60 hover:text-white'
-                }`}
-              >
-                <div className="font-mono font-bold text-[11px]">#1002</div>
-                <div className="text-[10px] text-stone-400 truncate">Much (Admin)</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setUserNumber('1003');
-                  setErrorMsg(null);
-                }}
-                className={`px-2 py-1.5 rounded-lg border text-left transition-all ${
-                  userNumber.trim() === '1003'
-                    ? 'bg-pink-950/70 border-pink-500 text-pink-200 ring-1 ring-pink-500/50'
-                    : 'bg-stone-900/60 border-stone-700 text-stone-300 hover:bg-stone-700/60 hover:text-white'
-                }`}
-              >
-                <div className="font-mono font-bold text-[11px]">#1003</div>
-                <div className="text-[10px] text-stone-400 truncate">May (Staff)</div>
-              </button>
+              {quickUsers.map((u) => {
+                const isSelected = userNumber.trim().toLowerCase() === String(u.userNumber).trim().toLowerCase();
+                return (
+                  <button
+                    key={u.userId}
+                    type="button"
+                    onClick={() => {
+                      setUserNumber(String(u.userNumber));
+                      setErrorMsg(null);
+                      setFieldErrors((prev) => ({ ...prev, userNumber: undefined }));
+                    }}
+                    className={`px-2 py-1.5 rounded-lg border text-left transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-pink-950/70 border-pink-500 text-pink-200 ring-1 ring-pink-500/50'
+                        : 'bg-stone-900/60 border-stone-700 text-stone-300 hover:bg-stone-700/60 hover:text-white'
+                    }`}
+                  >
+                    <div className="font-mono font-bold text-[11px]">#{u.userNumber}</div>
+                    <div className="text-[10px] text-stone-400 truncate">
+                      {u.name} ({u.role === 'admin' ? 'Admin' : 'Staff'})
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div>
               <label className="block text-xs font-medium text-stone-300 uppercase tracking-wider mb-1.5">
-                User Number / Staff ID
+                {t('user_number_label')}
               </label>
 
               <div className="relative">
@@ -179,18 +211,26 @@ export const LoginScreen: React.FC = () => {
                   onChange={(e) => {
                     setUserNumber(e.target.value);
                     if (errorMsg) setErrorMsg(null);
+                    if (fieldErrors.userNumber) setFieldErrors((prev) => ({ ...prev, userNumber: undefined }));
                   }}
-                  placeholder="User Number (e.g. 1001, 1002, 1003)"
-                  className="w-full pl-10 pr-4 py-2.5 bg-stone-900/80 border border-stone-700 rounded-xl text-white placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-transparent transition-all font-mono-numbers text-sm"
+                  placeholder={t('user_number_placeholder')}
+                  autoComplete="username"
+                  className={`w-full pl-10 pr-4 py-2.5 bg-stone-900/80 border rounded-xl text-white placeholder-stone-500 focus:outline-none focus:ring-2 focus:border-transparent transition-all font-mono-numbers text-sm ${
+                    fieldErrors.userNumber
+                      ? 'border-red-500 focus:ring-red-500'
+                      : 'border-stone-700 focus:ring-pink-500'
+                  }`}
                   autoFocus
-                  required
                 />
               </div>
+              {fieldErrors.userNumber && (
+                <p className="text-[11px] text-red-400 mt-1">{fieldErrors.userNumber}</p>
+              )}
             </div>
 
             <div>
               <label className="block text-xs font-medium text-stone-300 mb-1.5 uppercase tracking-wider">
-                Password
+                {t('password_label')}
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-stone-400">
@@ -199,13 +239,20 @@ export const LoginScreen: React.FC = () => {
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
+                  onKeyDown={handleKeyEvent}
+                  onKeyUp={handleKeyEvent}
                   onChange={(e) => {
                     setPassword(e.target.value);
                     if (errorMsg) setErrorMsg(null);
+                    if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined }));
                   }}
-                  placeholder="Enter password"
-                  className="w-full pl-10 pr-11 py-2.5 bg-stone-900/80 border border-stone-700 rounded-xl text-white placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-pink-500 focus:border-transparent transition-all text-sm"
-                  required
+                  placeholder={t('password_placeholder')}
+                  autoComplete="current-password"
+                  className={`w-full pl-10 pr-11 py-2.5 bg-stone-900/80 border rounded-xl text-white placeholder-stone-500 focus:outline-none focus:ring-2 focus:border-transparent transition-all text-sm ${
+                    fieldErrors.password
+                      ? 'border-red-500 focus:ring-red-500'
+                      : 'border-stone-700 focus:ring-pink-500'
+                  }`}
                 />
                 <button
                   type="button"
@@ -216,6 +263,20 @@ export const LoginScreen: React.FC = () => {
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              {fieldErrors.password && (
+                <p className="text-[11px] text-red-400 mt-1">{fieldErrors.password}</p>
+              )}
+              {capsLockOn && (
+                <p className="text-[11px] text-amber-400 mt-1 flex items-center gap-1">
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t('caps_lock_on')}</span>
+                </p>
+              )}
+              {hasPasswordSpaces && (
+                <p className="text-[11px] text-amber-300 mt-1">
+                  {t('err_password_spaces')}
+                </p>
+              )}
             </div>
 
             <button
@@ -226,11 +287,11 @@ export const LoginScreen: React.FC = () => {
               {isSubmitting ? (
                 <>
                   <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>Validating Credentials...</span>
+                  <span>{t('validating_credentials')}</span>
                 </>
               ) : (
                 <>
-                  <span>Sign In</span>
+                  <span>{t('sign_in')}</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
@@ -240,16 +301,17 @@ export const LoginScreen: React.FC = () => {
           {/* Secure access notice */}
           <div className="mt-5 p-3.5 rounded-xl bg-stone-900/80 border border-stone-700/60 text-xs text-stone-400">
             <p className="text-[11px] leading-relaxed text-stone-400 text-center">
-              Multi-staff authorized portal. Account credentials are validated directly with your encrypted Firestore cloud database.
+              {t('login_footer_note')}
             </p>
           </div>
         </div>
 
         {/* Footer info */}
         <div className="text-center mt-6 text-xs text-stone-500">
-          Girl Dress Shop • Multi-Session Firestore Cloud Persistence
+          {storeTitle} • Multi-Session Firestore Cloud Persistence
         </div>
       </div>
     </div>
   );
 };
+

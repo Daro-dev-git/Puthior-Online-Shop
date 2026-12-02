@@ -99,11 +99,28 @@ export async function seedInitialFirestoreData(): Promise<void> {
       // Cache not populated yet, proceed with server verification
     }
 
-    // Check dress types
+    // Check dress types (seed empty collection or backfill any missing built-in/restored categories)
     const dtSnap = await getDocs(collection(db, COLLECTIONS.DRESS_TYPES));
+    let tombstonedDt = new Set<string>();
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('gds_tombstone_dress_types');
+        if (raw) tombstonedDt = new Set(JSON.parse(raw));
+      } catch {}
+    }
     if (dtSnap.empty) {
       for (const dt of INITIAL_DRESS_TYPES) {
-        await setDoc(doc(db, COLLECTIONS.DRESS_TYPES, dt.DressTypeID), sanitizeForFirestore(dt));
+        if (!tombstonedDt.has(dt.DressTypeID)) {
+          await setDoc(doc(db, COLLECTIONS.DRESS_TYPES, dt.DressTypeID), sanitizeForFirestore(dt));
+        }
+      }
+    } else {
+      const existingIds = new Set<string>();
+      dtSnap.forEach((d) => existingIds.add(d.id));
+      for (const dt of INITIAL_DRESS_TYPES) {
+        if (!existingIds.has(dt.DressTypeID) && !tombstonedDt.has(dt.DressTypeID)) {
+          await setDoc(doc(db, COLLECTIONS.DRESS_TYPES, dt.DressTypeID), sanitizeForFirestore(dt));
+        }
       }
     }
 
@@ -739,7 +756,7 @@ export function subscribeUsers(
       if (!cacheSnap.empty) {
         const cachedList: AppUser[] = [];
         cacheSnap.forEach((docSnap) => cachedList.push(docSnap.data() as AppUser));
-        cachedList.sort((a, b) => a.userNumber.localeCompare(b.userNumber, undefined, { numeric: true }));
+        cachedList.sort((a, b) => String(a.userNumber || '').localeCompare(String(b.userNumber || ''), undefined, { numeric: true }));
         onData(cachedList);
       }
     })
@@ -753,7 +770,7 @@ export function subscribeUsers(
         list.push(docSnap.data() as AppUser);
       });
       // Sort users by userNumber
-      list.sort((a, b) => a.userNumber.localeCompare(b.userNumber, undefined, { numeric: true }));
+      list.sort((a, b) => String(a.userNumber || '').localeCompare(String(b.userNumber || ''), undefined, { numeric: true }));
       onData(list);
     },
     (error) => {
@@ -765,7 +782,7 @@ export function subscribeUsers(
             if (!cacheSnap.empty) {
               const cachedList: AppUser[] = [];
               cacheSnap.forEach((docSnap) => cachedList.push(docSnap.data() as AppUser));
-              cachedList.sort((a, b) => a.userNumber.localeCompare(b.userNumber, undefined, { numeric: true }));
+              cachedList.sort((a, b) => String(a.userNumber || '').localeCompare(String(b.userNumber || ''), undefined, { numeric: true }));
               onData(cachedList);
             }
           })
@@ -790,30 +807,35 @@ export function subscribeUsers(
 export async function fetchAllUsersDirectly(): Promise<AppUser[]> {
   const colRef = collection(db, COLLECTIONS.USERS);
 
-  // 1. Prioritize direct server query first with an 8-second timeout so updated passwords and new accounts validate on the 1st attempt
-  try {
-    const serverPromise = getDocs(colRef);
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('User fetch timeout')), 8000)
-    );
-    const snap = await Promise.race([serverPromise, timeoutPromise]);
-    if (!snap.empty) {
-      const list: AppUser[] = [];
-      snap.forEach((d) => list.push(d.data() as AppUser));
-      list.sort((a, b) => (a.userNumber || '').localeCompare(b.userNumber || '', undefined, { numeric: true }));
-      return list;
+  // 1. If Firestore daily quota is already known to be exceeded, return local cache immediately without stalling
+  if (!getFirestoreQuotaStatus().isExceeded) {
+    try {
+      const serverPromise = getDocs(colRef);
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('User fetch timeout')), 4000)
+      );
+      const snap = await Promise.race([serverPromise, timeoutPromise]);
+      if (!snap.empty) {
+        const list: AppUser[] = [];
+        snap.forEach((d) => list.push(d.data() as AppUser));
+        list.sort((a, b) => String(a.userNumber || '').localeCompare(String(b.userNumber || ''), undefined, { numeric: true }));
+        return list;
+      }
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        setFirestoreQuotaExceeded(true, (err as { message?: string })?.message || String(err));
+      }
+      console.warn('Could not fetch users directly from server, checking local cache fallback:', err);
     }
-  } catch (err) {
-    console.warn('Could not fetch users directly from server, checking local cache fallback:', err);
   }
 
-  // 2. Fallback to local cache if network is offline or server unreachable
+  // 2. Fallback to local persistent cache if network is offline, timed out, or quota exceeded
   try {
     const cacheSnap = await getDocsFromCache(colRef);
     if (!cacheSnap.empty) {
       const list: AppUser[] = [];
       cacheSnap.forEach((d) => list.push(d.data() as AppUser));
-      list.sort((a, b) => (a.userNumber || '').localeCompare(b.userNumber || '', undefined, { numeric: true }));
+      list.sort((a, b) => String(a.userNumber || '').localeCompare(String(b.userNumber || ''), undefined, { numeric: true }));
       return list;
     }
   } catch {}
@@ -879,16 +901,21 @@ export async function fetchAllOrdersDirectly(): Promise<Order[]> {
     };
   };
 
-  try {
-    const snap = await getDocs(colRef);
-    if (!snap.empty) {
-      const list: Order[] = [];
-      snap.forEach((d) => list.push(normalize(d.data(), d.id)));
-      list.sort((a, b) => new Date(b.OrderDate).getTime() - new Date(a.OrderDate).getTime());
-      return list;
+  if (!getFirestoreQuotaStatus().isExceeded) {
+    try {
+      const snap = await getDocs(colRef);
+      if (!snap.empty) {
+        const list: Order[] = [];
+        snap.forEach((d) => list.push(normalize(d.data(), d.id)));
+        list.sort((a, b) => new Date(b.OrderDate).getTime() - new Date(a.OrderDate).getTime());
+        return list;
+      }
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        setFirestoreQuotaExceeded(true, (err as { message?: string })?.message || String(err));
+      }
+      console.warn('Could not fetch orders from server, trying cache:', err);
     }
-  } catch (err) {
-    console.warn('Could not fetch orders from server, trying cache:', err);
   }
 
   try {
@@ -931,16 +958,21 @@ export async function fetchAllTransactionsDirectly(): Promise<InventoryTransacti
     CreatedBy: docData.CreatedBy || 'Administrator',
   });
 
-  try {
-    const snap = await getDocs(colRef);
-    if (!snap.empty) {
-      const list: InventoryTransaction[] = [];
-      snap.forEach((d) => list.push(normalize(d.data(), d.id)));
-      list.sort((a, b) => new Date(b.TransactionDate).getTime() - new Date(a.TransactionDate).getTime());
-      return list;
+  if (!getFirestoreQuotaStatus().isExceeded) {
+    try {
+      const snap = await getDocs(colRef);
+      if (!snap.empty) {
+        const list: InventoryTransaction[] = [];
+        snap.forEach((d) => list.push(normalize(d.data(), d.id)));
+        list.sort((a, b) => new Date(b.TransactionDate).getTime() - new Date(a.TransactionDate).getTime());
+        return list;
+      }
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        setFirestoreQuotaExceeded(true, (err as { message?: string })?.message || String(err));
+      }
+      console.warn('Could not fetch transactions from server, trying cache:', err);
     }
-  } catch (err) {
-    console.warn('Could not fetch transactions from server, trying cache:', err);
   }
 
   try {
