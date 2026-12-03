@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useStore } from '../../context/StoreContext';
+import { INITIAL_PRODUCTS } from '../../data/initialData';
 import { Order, InventoryTransaction } from '../../types';
 import { EditOrderModal } from './EditOrderModal';
 import {
@@ -21,7 +22,7 @@ import {
 const toLocalDateStr = (d: Date): string => d.toLocaleDateString('en-CA');
 
 export const OrdersView: React.FC = () => {
-  const { orders, transactions, setActiveReceiptOrder, isAdmin, showToast, refreshAllHistory } = useStore();
+  const { orders, transactions, products, getDressTypeName, setActiveReceiptOrder, isAdmin, showToast, refreshAllHistory } = useStore();
 
   // Active view tab: Orders & Receipts vs Inventory Transactions
   const [activeTab, setActiveTab] = useState<'orders' | 'transactions'>('orders');
@@ -189,19 +190,84 @@ export const OrdersView: React.FC = () => {
     });
   }, [transactions, transactionTypeFilter, datePreset, startDate, endDate, searchQuery]);
 
-  // Dynamic KPI Metrics for filtered orders
+  // ProductCode -> Category Name lookup for Dress vs ប៊ូរ classification
+  const productCategoryNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    INITIAL_PRODUCTS.forEach((p) => {
+      const catName = getDressTypeName(p.DressTypeID);
+      map.set(p.ProductCode, catName);
+      map.set(p.ProductCode.trim().toUpperCase(), catName);
+    });
+    products.forEach((p) => {
+      const catName = getDressTypeName(p.DressTypeID);
+      map.set(p.ProductCode, catName);
+      map.set(p.ProductCode.trim().toUpperCase(), catName);
+    });
+    return map;
+  }, [products, getDressTypeName]);
+
+  // Dynamic KPI Metrics for filtered orders (with Dress vs ប៊ូរ split)
   const metrics = useMemo(() => {
     const totalOrdersCount = filteredOrders.length;
     let totalRevenue = 0;
     let totalCost = 0;
     let totalProfit = 0;
     let totalItems = 0;
+    let dressItems = 0;
+    let bowItems = 0;
+    let dressProfit = 0;
+    let bowProfit = 0;
 
     filteredOrders.forEach((o) => {
-      totalRevenue += o.Total || 0;
-      totalCost += o.Cost || 0;
-      totalProfit += o.Profit || (o.Total - (o.Cost || 0));
-      totalItems += (o.Items || []).reduce((sum, item) => sum + (item.Quantity || 0), 0);
+      const orderRev = o.Total || 0;
+      const orderCost = o.Cost || 0;
+      const orderProfit = o.Profit ?? (orderRev - orderCost);
+      totalRevenue += orderRev;
+      totalCost += orderCost;
+      totalProfit += orderProfit;
+
+      const orderItems = o.Items || [];
+      const rawItemsSubtotal = orderItems.reduce((s, it) => s + (it.Subtotal || 0), 0);
+      const rawItemsCost = orderItems.reduce((s, it) => s + (it.ActualPrice || 0) * (it.Quantity || 0), 0);
+
+      orderItems.forEach((item) => {
+        const qty = item.Quantity || 0;
+        totalItems += qty;
+
+        const rawRev = item.Subtotal || 0;
+        const rawCost = (item.ActualPrice || 0) * qty;
+        const revShare =
+          rawItemsSubtotal > 0
+            ? (rawRev / rawItemsSubtotal) * orderRev
+            : orderItems.length > 0
+            ? orderRev / orderItems.length
+            : 0;
+        const costShare =
+          rawItemsCost > 0
+            ? (rawCost / rawItemsCost) * orderCost
+            : orderItems.length > 0
+            ? orderCost / orderItems.length
+            : 0;
+        const profitShare = revShare - costShare;
+
+        const code = item.ProductCode || '';
+        const catName =
+          productCategoryNameMap.get(code) ||
+          productCategoryNameMap.get(code.trim().toUpperCase()) ||
+          '';
+        const isBow =
+          catName.trim().toLowerCase().includes('ប៊ូរ') ||
+          catName.trim().toLowerCase() === 'bow' ||
+          (!catName && (item.ProductName || '').toLowerCase().includes('ប៊ូរ'));
+
+        if (isBow) {
+          bowItems += qty;
+          bowProfit += profitShare;
+        } else {
+          dressItems += qty;
+          dressProfit += profitShare;
+        }
+      });
     });
 
     const averageOrder = totalOrdersCount > 0 ? totalRevenue / totalOrdersCount : 0;
@@ -213,10 +279,14 @@ export const OrdersView: React.FC = () => {
       totalCost,
       totalProfit,
       totalItems,
+      dressItems,
+      bowItems,
+      dressProfit,
+      bowProfit,
       averageOrder,
       profitMargin,
     };
-  }, [filteredOrders]);
+  }, [filteredOrders, productCategoryNameMap]);
 
   // Paginated Orders
   const totalPages = pageSize === 'all' ? 1 : Math.ceil(filteredOrders.length / pageSize) || 1;
@@ -409,8 +479,8 @@ export const OrdersView: React.FC = () => {
           <div className="text-2xl font-bold font-mono-numbers text-stone-900 mt-1">
             {metrics.totalOrdersCount}
           </div>
-          <span className="text-[11px] text-stone-400 font-mono-numbers">
-            {metrics.totalItems} dresses sold
+          <span className="text-[11px] text-stone-500 font-mono-numbers block">
+            {metrics.totalItems} pcs (Dress: {metrics.dressItems} · ប៊ូរ: {metrics.bowItems})
           </span>
         </div>
 
@@ -429,8 +499,10 @@ export const OrdersView: React.FC = () => {
           <div className="text-2xl font-bold font-mono-numbers text-emerald-700 mt-1">
             {isAdmin ? `$${metrics.totalProfit.toFixed(2)}` : '••••••'}
           </div>
-          <span className="text-[11px] text-stone-400">
-            {isAdmin ? `${metrics.profitMargin.toFixed(1)}% margin` : 'Admin access required'}
+          <span className="text-[11px] text-stone-500 font-mono-numbers block">
+            {isAdmin
+              ? `${metrics.profitMargin.toFixed(1)}% · Dress $${metrics.dressProfit.toFixed(2)} · ប៊ូរ $${metrics.bowProfit.toFixed(2)}`
+              : 'Admin access required'}
           </span>
         </div>
 

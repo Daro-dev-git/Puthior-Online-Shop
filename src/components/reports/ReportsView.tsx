@@ -118,6 +118,8 @@ export const ReportsView: React.FC = () => {
 
   // Product Category Filter (e.g. Dress, ប៊ូរ, Princess Dress, etc.)
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [salesBreakdownMode, setSalesBreakdownMode] = useState<'group' | 'category'>('group');
+  const [profitGroupFilter, setProfitGroupFilter] = useState<'all' | 'dress' | 'bow'>('all');
 
   // Selling Out & Product Sales Analysis Table Controls
   const [sellingSearch, setSellingSearch] = useState('');
@@ -162,6 +164,26 @@ export const ReportsView: React.FC = () => {
       );
     },
     [productCategoryNameMap]
+  );
+
+  const isBowCategoryName = useCallback((catName: string): boolean => {
+    const norm = (catName || '').trim().toLowerCase();
+    return norm.includes('ប៊ូរ') || norm === 'bow';
+  }, []);
+
+  const isBowOrderItem = useCallback(
+    (code: string, productName?: string): boolean => {
+      const catName = getCategoryNameForCode(code);
+      if (isBowCategoryName(catName)) return true;
+      const hasKnownCategory =
+        Boolean(code) &&
+        (productCategoryNameMap.has(code) || productCategoryNameMap.has(code.trim().toUpperCase()));
+      if (!hasKnownCategory && (productName || '').toLowerCase().includes('ប៊ូរ')) {
+        return true;
+      }
+      return false;
+    },
+    [getCategoryNameForCode, isBowCategoryName, productCategoryNameMap]
   );
 
   // Normalized list of available product categories from dressTypes & products (including ប៊ូរ etc.)
@@ -281,7 +303,7 @@ export const ReportsView: React.FC = () => {
     });
   }, [transactions, selectedCategory, getCategoryNameForCode, dateRangeMode, selectedPreset, selectedDate, startDate, endDate, localTodayStr, utcTodayStr]);
 
-  // Daily / Selected Period Summary Calculations (category-aware)
+  // Daily / Selected Period Summary Calculations (category-aware + Dress vs ប៊ូរ breakdown)
   const periodSummary = useMemo(() => {
     const totalOrders = filteredOrders.length;
     let itemsSold = 0;
@@ -289,31 +311,177 @@ export const ReportsView: React.FC = () => {
     let cost = 0;
     let profit = 0;
 
+    let dressOrders = 0;
+    let bowOrders = 0;
+    let dressSold = 0;
+    let bowSold = 0;
+    let dressRevenue = 0;
+    let bowRevenue = 0;
+    let dressCost = 0;
+    let bowCost = 0;
+    let dressProfit = 0;
+    let bowProfit = 0;
+
+    const categoryMap = new Map<
+      string,
+      {
+        categoryName: string;
+        isBow: boolean;
+        orderIds: Set<string>;
+        soldQty: number;
+        revenue: number;
+        cost: number;
+        profit: number;
+      }
+    >();
+
+    const recordCategoryItem = (
+      catName: string,
+      isBow: boolean,
+      orderId: string,
+      qty: number,
+      rev: number,
+      itemCost: number,
+      itemProfit: number
+    ) => {
+      const key = catName.trim() || 'Girl Dress';
+      if (!categoryMap.has(key)) {
+        categoryMap.set(key, {
+          categoryName: key,
+          isBow,
+          orderIds: new Set<string>(),
+          soldQty: 0,
+          revenue: 0,
+          cost: 0,
+          profit: 0,
+        });
+      }
+      const entry = categoryMap.get(key)!;
+      entry.orderIds.add(orderId);
+      entry.soldQty += qty;
+      entry.revenue += rev;
+      entry.cost += itemCost;
+      entry.profit += itemProfit;
+    };
+
     if (selectedCategory === 'all') {
       filteredOrders.forEach((o) => {
-        revenue += o.Total || 0;
-        cost += o.Cost || 0;
-        profit += o.Profit || ((o.Total || 0) - (o.Cost || 0));
-        itemsSold += (o.Items || []).reduce((acc, item) => acc + (item.Quantity || 0), 0);
+        const orderRev = o.Total || 0;
+        const orderCost = o.Cost || 0;
+        const orderProfit = o.Profit ?? (orderRev - orderCost);
+        revenue += orderRev;
+        cost += orderCost;
+        profit += orderProfit;
+
+        const orderItems = o.Items || [];
+        const rawItemsSubtotal = orderItems.reduce((s, it) => s + (it.Subtotal || 0), 0);
+        const rawItemsCost = orderItems.reduce((s, it) => s + (it.ActualPrice || 0) * (it.Quantity || 0), 0);
+
+        let hasDress = false;
+        let hasBow = false;
+
+        orderItems.forEach((item) => {
+          const qty = item.Quantity || 0;
+          const rawRev = item.Subtotal || 0;
+          const rawCost = (item.ActualPrice || 0) * qty;
+
+          // Proportionally allocate order-level discount/total so Dress + ប៊ូរ sum cleanly to order total
+          const revShare =
+            rawItemsSubtotal > 0
+              ? (rawRev / rawItemsSubtotal) * orderRev
+              : orderItems.length > 0
+              ? orderRev / orderItems.length
+              : 0;
+          const costShare =
+            rawItemsCost > 0
+              ? (rawCost / rawItemsCost) * orderCost
+              : orderItems.length > 0
+              ? orderCost / orderItems.length
+              : 0;
+          const profitShare = revShare - costShare;
+
+          const catName = getCategoryNameForCode(item.ProductCode);
+          const isBow = isBowOrderItem(item.ProductCode, item.ProductName);
+
+          itemsSold += qty;
+          if (isBow) {
+            hasBow = true;
+            bowSold += qty;
+            bowRevenue += revShare;
+            bowCost += costShare;
+            bowProfit += profitShare;
+          } else {
+            hasDress = true;
+            dressSold += qty;
+            dressRevenue += revShare;
+            dressCost += costShare;
+            dressProfit += profitShare;
+          }
+
+          recordCategoryItem(catName, isBow, o.OrderID, qty, revShare, costShare, profitShare);
+        });
+
+        if (hasDress) dressOrders += 1;
+        if (hasBow) bowOrders += 1;
       });
     } else {
       filteredOrders.forEach((o) => {
+        let hasDress = false;
+        let hasBow = false;
+
         (o.Items || []).forEach((item) => {
-          if (getCategoryNameForCode(item.ProductCode) === selectedCategory) {
+          const catName = getCategoryNameForCode(item.ProductCode);
+          if (catName === selectedCategory) {
             const qty = item.Quantity || 0;
             const itemRev = item.Subtotal || 0;
             const itemCost = (item.ActualPrice || 0) * qty;
             const itemProfit = item.Profit ?? (itemRev - itemCost);
+            const isBow = isBowOrderItem(item.ProductCode, item.ProductName);
+
             itemsSold += qty;
             revenue += itemRev;
             cost += itemCost;
             profit += itemProfit;
+
+            if (isBow) {
+              hasBow = true;
+              bowSold += qty;
+              bowRevenue += itemRev;
+              bowCost += itemCost;
+              bowProfit += itemProfit;
+            } else {
+              hasDress = true;
+              dressSold += qty;
+              dressRevenue += itemRev;
+              dressCost += itemCost;
+              dressProfit += itemProfit;
+            }
+
+            recordCategoryItem(catName, isBow, o.OrderID, qty, itemRev, itemCost, itemProfit);
           }
         });
+
+        if (hasDress) dressOrders += 1;
+        if (hasBow) bowOrders += 1;
       });
     }
 
     const profitMargin = cost > 0 ? (profit / cost) * 100 : (revenue > 0 ? 100 : 0);
+    const dressMargin = dressCost > 0 ? (dressProfit / dressCost) * 100 : (dressRevenue > 0 ? 100 : 0);
+    const bowMargin = bowCost > 0 ? (bowProfit / bowCost) * 100 : (bowRevenue > 0 ? 100 : 0);
+
+    const categorySalesList = Array.from(categoryMap.values())
+      .map((c) => ({
+        categoryName: c.categoryName,
+        isBow: c.isBow,
+        ordersCount: c.orderIds.size,
+        soldQty: c.soldQty,
+        revenue: c.revenue,
+        cost: c.cost,
+        profit: c.profit,
+        margin: c.cost > 0 ? (c.profit / c.cost) * 100 : (c.revenue > 0 ? 100 : 0),
+      }))
+      .sort((a, b) => b.soldQty - a.soldQty || b.revenue - a.revenue);
 
     const totalIN = filteredTxs
       .filter((t) => ['Purchase', 'Stock Received', 'Customer Return', 'Adjustment IN'].includes(t.TransactionType))
@@ -343,12 +511,25 @@ export const ReportsView: React.FC = () => {
       cost,
       profit,
       profitMargin,
+      dressOrders,
+      bowOrders,
+      dressSold,
+      bowSold,
+      dressRevenue,
+      bowRevenue,
+      dressCost,
+      bowCost,
+      dressProfit,
+      bowProfit,
+      dressMargin,
+      bowMargin,
+      categorySalesList,
       totalIN,
       totalOUT,
       openingStock,
       closingStock,
     };
-  }, [filteredOrders, filteredTxs, products, selectedCategory, getCategoryNameForCode, getDressTypeName, dateRangeMode, selectedDate, startDate, endDate]);
+  }, [filteredOrders, filteredTxs, products, selectedCategory, getCategoryNameForCode, isBowOrderItem, getDressTypeName, dateRangeMode, selectedDate, startDate, endDate]);
 
   // Product Category Analytics (aggregated across all categories for the selected date/period)
   const categoryAnalytics = useMemo(() => {
@@ -637,6 +818,7 @@ export const ReportsView: React.FC = () => {
         code: string;
         name: string;
         category: string;
+        isBow: boolean;
         actualPrice: number;
         sellingPrice: number;
         soldQty: number;
@@ -657,6 +839,7 @@ export const ReportsView: React.FC = () => {
             code,
             name: item.ProductName || code,
             category: catName,
+            isBow: isBowOrderItem(code, item.ProductName),
             actualPrice: item.ActualPrice || 0,
             sellingPrice: item.UnitPrice || 0,
             soldQty: 0,
@@ -673,7 +856,13 @@ export const ReportsView: React.FC = () => {
     });
 
     return Object.values(map).sort((a, b) => b.profit - a.profit);
-  }, [filteredOrders, selectedCategory, getCategoryNameForCode]);
+  }, [filteredOrders, selectedCategory, getCategoryNameForCode, isBowOrderItem]);
+
+  const filteredProfitReport = useMemo(() => {
+    if (profitGroupFilter === 'all') return profitReport;
+    if (profitGroupFilter === 'bow') return profitReport.filter((p) => p.isBow);
+    return profitReport.filter((p) => !p.isBow);
+  }, [profitReport, profitGroupFilter]);
 
   // Best Sellers for the filtered period & category
   const bestSellers = useMemo(() => {
@@ -896,10 +1085,10 @@ export const ReportsView: React.FC = () => {
   }, [filteredSellingOut, sellingPage, sellingPageSize]);
 
   const paginatedProfit = useMemo(() => {
-    if (profitPageSize === 'all') return profitReport;
+    if (profitPageSize === 'all') return filteredProfitReport;
     const start = (profitPage - 1) * (profitPageSize as number);
-    return profitReport.slice(start, start + (profitPageSize as number));
-  }, [profitReport, profitPage, profitPageSize]);
+    return filteredProfitReport.slice(start, start + (profitPageSize as number));
+  }, [filteredProfitReport, profitPage, profitPageSize]);
 
   const paginatedBestSellers = useMemo(() => {
     if (bestsellerPageSize === 'all') return bestSellers;
@@ -924,10 +1113,10 @@ export const ReportsView: React.FC = () => {
 
   useEffect(() => {
     if (profitPageSize !== 'all') {
-      const maxP = Math.ceil(profitReport.length / (profitPageSize as number)) || 1;
+      const maxP = Math.ceil(filteredProfitReport.length / (profitPageSize as number)) || 1;
       if (profitPage > maxP) setProfitPage(maxP);
     }
-  }, [profitReport.length, profitPage, profitPageSize]);
+  }, [filteredProfitReport.length, profitPage, profitPageSize]);
 
   useEffect(() => {
     if (bestsellerPageSize !== 'all') {
@@ -942,16 +1131,35 @@ export const ReportsView: React.FC = () => {
     let rows: string[] = [];
 
     if (activeReportTab === 'daily') {
-      headers = ['Period', 'Category', 'Total Orders', 'Items Sold', 'Revenue', 'Cost', 'Profit', 'Profit Margin %', 'Stock IN', 'Stock OUT'];
+      headers = [
+        'Period',
+        'Category',
+        'Total Orders',
+        'Items Sold',
+        'Dress Sold',
+        'ប៊ូរ Sold',
+        'Revenue',
+        'Cost',
+        'Profit',
+        'Dress Profit',
+        'ប៊ូរ Profit',
+        'Profit Margin %',
+        'Stock IN',
+        'Stock OUT',
+      ];
       rows = [
         [
           `"${periodSummary.periodLabel}"`,
           `"${selectedCategory === 'all' ? 'All Categories' : selectedCategory}"`,
           periodSummary.totalOrders,
           periodSummary.itemsSold,
+          periodSummary.dressSold,
+          periodSummary.bowSold,
           periodSummary.revenue.toFixed(2),
           periodSummary.cost.toFixed(2),
           periodSummary.profit.toFixed(2),
+          periodSummary.dressProfit.toFixed(2),
+          periodSummary.bowProfit.toFixed(2),
           `${periodSummary.profitMargin.toFixed(1)}%`,
           periodSummary.totalIN,
           periodSummary.totalOUT,
@@ -1037,11 +1245,12 @@ export const ReportsView: React.FC = () => {
         ].join(',');
       });
     } else if (activeReportTab === 'profit') {
-      headers = ['Product Code', 'Product Name', 'Category', 'Cost Price', 'Selling Price', 'Quantity Sold', 'Revenue', 'Cost', 'Profit'];
-      rows = profitReport.map((p) =>
+      headers = ['Product Code', 'Product Name', 'Type Group', 'Category', 'Cost Price', 'Selling Price', 'Quantity Sold', 'Revenue', 'Cost', 'Profit'];
+      rows = filteredProfitReport.map((p) =>
         [
           `"${p.code}"`,
           `"${p.name.replace(/"/g, '""')}"`,
+          `"${p.isBow ? 'ប៊ូរ' : 'Dress'}"`,
           `"${p.category.replace(/"/g, '""')}"`,
           p.actualPrice.toFixed(2),
           p.sellingPrice.toFixed(2),
@@ -1359,48 +1568,228 @@ export const ReportsView: React.FC = () => {
             </div>
 
             {/* Daily Sales Performance Card */}
-            <div className="bg-white p-5 rounded-xl border border-stone-200 shadow-xs space-y-4">
-              <div className="flex items-center justify-between pb-2 border-b border-stone-100">
+            <div className="bg-white dark:bg-stone-800/90 p-5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs space-y-4">
+              <div className="flex items-center justify-between pb-2 border-b border-stone-100 dark:border-stone-700">
                 <div className="flex items-center gap-2">
-                  <DollarSign className="w-4 h-4 text-emerald-600" />
-                  <h3 className="text-sm font-bold text-stone-900">Sales & Profit Performance</h3>
+                  <DollarSign className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">Sales &amp; Profit Performance</h3>
                 </div>
-                <span className="text-xs font-mono text-stone-500">{periodSummary.periodLabel}</span>
+                <span className="text-xs font-mono text-stone-500 dark:text-stone-400">{periodSummary.periodLabel}</span>
               </div>
 
               <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="p-3 bg-stone-50 rounded-lg border border-stone-200">
+                <div className="p-3 bg-stone-50 dark:bg-stone-900/60 rounded-lg border border-stone-200 dark:border-stone-700">
                   <span className="text-stone-400 block text-[11px]">Number of Orders</span>
-                  <span className="text-xl font-bold font-mono-numbers text-stone-900">
+                  <span className="text-xl font-bold font-mono-numbers text-stone-900 dark:text-stone-100">
                     {periodSummary.totalOrders}
                   </span>
+                  <div className="mt-1.5 pt-1.5 border-t border-stone-200/70 dark:border-stone-700 flex items-center justify-between gap-2 text-[10px] text-stone-500 dark:text-stone-400 font-mono-numbers">
+                    <span>Dress: <strong className="text-stone-700 dark:text-stone-200">{periodSummary.dressOrders}</strong></span>
+                    <span>ប៊ូរ: <strong className="text-rose-700 dark:text-rose-300">{periodSummary.bowOrders}</strong></span>
+                  </div>
                 </div>
 
-                <div className="p-3 bg-stone-50 rounded-lg border border-stone-200">
-                  <span className="text-stone-400 block text-[11px]">Dresses Sold</span>
-                  <span className="text-xl font-bold font-mono-numbers text-stone-900">
-                    {periodSummary.itemsSold} pcs
+                <div className="p-3 bg-stone-50 dark:bg-stone-900/60 rounded-lg border border-stone-200 dark:border-stone-700">
+                  <span className="text-stone-400 block text-[11px]">{t('dress_and_bow_sold')}</span>
+                  <span className="text-xl font-bold font-mono-numbers text-stone-900 dark:text-stone-100">
+                    {periodSummary.itemsSold} {t('pcs')}
                   </span>
+                  <div className="mt-1.5 pt-1.5 border-t border-stone-200/70 dark:border-stone-700 flex items-center justify-between gap-2 text-[10px] font-mono-numbers">
+                    <span className="text-stone-600 dark:text-stone-300">
+                      Dress: <strong className="text-stone-900 dark:text-stone-100">{periodSummary.dressSold}</strong>
+                    </span>
+                    <span className="text-rose-700 dark:text-rose-300 font-semibold">
+                      ប៊ូរ: <strong>{periodSummary.bowSold}</strong>
+                    </span>
+                  </div>
                 </div>
 
-                <div className="p-3 bg-stone-50 rounded-lg border border-stone-200">
+                <div className="p-3 bg-stone-50 dark:bg-stone-900/60 rounded-lg border border-stone-200 dark:border-stone-700">
                   <span className="text-stone-400 block text-[11px]">Total Revenue</span>
-                  <span className="text-xl font-bold font-mono-numbers text-stone-900">
+                  <span className="text-xl font-bold font-mono-numbers text-stone-900 dark:text-stone-100">
                     ${periodSummary.revenue.toFixed(2)}
                   </span>
+                  <div className="mt-1.5 pt-1.5 border-t border-stone-200/70 dark:border-stone-700 flex items-center justify-between gap-2 text-[10px] font-mono-numbers">
+                    <span className="text-stone-600 dark:text-stone-300">
+                      Dress: <strong className="text-stone-900 dark:text-stone-100">${periodSummary.dressRevenue.toFixed(2)}</strong>
+                    </span>
+                    <span className="text-rose-700 dark:text-rose-300 font-semibold">
+                      ប៊ូរ: <strong>${periodSummary.bowRevenue.toFixed(2)}</strong>
+                    </span>
+                  </div>
                 </div>
 
-                <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200">
-                  <span className="text-emerald-700 block text-[11px] font-semibold">Net Profit</span>
-                  <span className="text-xl font-bold font-mono-numbers text-emerald-800">
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg border border-emerald-200 dark:border-emerald-800/70">
+                  <span className="text-emerald-700 dark:text-emerald-400 block text-[11px] font-semibold">Net Profit</span>
+                  <span className="text-xl font-bold font-mono-numbers text-emerald-800 dark:text-emerald-300">
                     {isAdmin ? `$${periodSummary.profit.toFixed(2)}` : '••••••'}
                   </span>
+                  <div className="mt-1.5 pt-1.5 border-t border-emerald-200/70 dark:border-emerald-800/60 flex items-center justify-between gap-2 text-[10px] font-mono-numbers text-emerald-700 dark:text-emerald-300">
+                    <span>Dress: <strong>{isAdmin ? `$${periodSummary.dressProfit.toFixed(2)}` : '••••'}</strong></span>
+                    <span>ប៊ូរ: <strong>{isAdmin ? `$${periodSummary.bowProfit.toFixed(2)}` : '••••'}</strong></span>
+                  </div>
                 </div>
               </div>
 
-              <div className="text-[11px] text-stone-600 bg-stone-50 p-2.5 rounded border border-stone-200 flex justify-between items-center">
-                <span>Cost Basis (COGS): <strong className="text-stone-800">${periodSummary.cost.toFixed(2)}</strong></span>
-                <span>Profit Margin: <strong className="font-mono-numbers text-emerald-800 font-bold">{isAdmin ? `${periodSummary.profitMargin.toFixed(1)}%` : '••••••'}</strong></span>
+              <div className="text-[11px] text-stone-600 dark:text-stone-300 bg-stone-50 dark:bg-stone-900/60 p-2.5 rounded border border-stone-200 dark:border-stone-700 flex justify-between items-center">
+                <span>Cost Basis (COGS): <strong className="text-stone-800 dark:text-stone-100">${periodSummary.cost.toFixed(2)}</strong></span>
+                <span>Profit Margin: <strong className="font-mono-numbers text-emerald-800 dark:text-emerald-300 font-bold">{isAdmin ? `${periodSummary.profitMargin.toFixed(1)}%` : '••••••'}</strong></span>
+              </div>
+
+              {/* Sold & Profit Listing (Dress vs ប៊ូរ / By Category) */}
+              <div className="rounded-lg border border-stone-200 dark:border-stone-700 overflow-hidden text-xs">
+                <div className="px-3 py-2 bg-stone-50 dark:bg-stone-900/70 border-b border-stone-200 dark:border-stone-700 flex items-center justify-between gap-2">
+                  <span className="font-bold text-stone-800 dark:text-stone-200 text-[11px]">
+                    {t('sales_profit_by_type')}
+                  </span>
+                  <div className="inline-flex rounded-md border border-stone-200 dark:border-stone-600 bg-white dark:bg-stone-800 p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setSalesBreakdownMode('group')}
+                      className={`px-2 py-0.5 rounded font-semibold cursor-pointer transition-colors ${
+                        salesBreakdownMode === 'group'
+                          ? 'bg-rose-600 text-white'
+                          : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Dress / ប៊ូរ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSalesBreakdownMode('category')}
+                      className={`px-2 py-0.5 rounded font-semibold cursor-pointer transition-colors ${
+                        salesBreakdownMode === 'category'
+                          ? 'bg-rose-600 text-white'
+                          : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Categories ({periodSummary.categorySalesList.length})
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[11px] text-left">
+                    <thead className="bg-stone-50/70 dark:bg-stone-900/40 text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-stone-700">
+                      <tr>
+                        <th className="py-1.5 px-3 font-semibold">Item Type</th>
+                        <th className="py-1.5 px-2 text-center font-semibold">Orders</th>
+                        <th className="py-1.5 px-2 text-center font-semibold">Sold</th>
+                        <th className="py-1.5 px-2 text-right font-semibold">Revenue</th>
+                        {isAdmin && <th className="py-1.5 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-400">Profit</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100 dark:divide-stone-700/70">
+                      {salesBreakdownMode === 'group' ? (
+                        <>
+                          <tr
+                            onClick={() => setSelectedCategory('all')}
+                            className="hover:bg-stone-50/80 dark:hover:bg-stone-700/40 cursor-pointer"
+                          >
+                            <td className="py-2 px-3 font-semibold text-stone-900 dark:text-stone-100">
+                              <span className="px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-700 text-stone-800 dark:text-stone-100">
+                                Dress (រ៉ូប)
+                              </span>
+                            </td>
+                            <td className="py-2 px-2 text-center font-mono-numbers text-stone-700 dark:text-stone-300">
+                              {periodSummary.dressOrders}
+                            </td>
+                            <td className="py-2 px-2 text-center font-mono-numbers font-bold text-stone-900 dark:text-stone-100">
+                              {periodSummary.dressSold} {t('pcs')}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono-numbers font-semibold text-stone-900 dark:text-stone-100">
+                              ${periodSummary.dressRevenue.toFixed(2)}
+                            </td>
+                            {isAdmin && (
+                              <td className="py-2 px-3 text-right font-mono-numbers font-bold text-emerald-700 dark:text-emerald-400">
+                                +${periodSummary.dressProfit.toFixed(2)}
+                                <span className="text-[10px] text-stone-400 font-normal ml-1">
+                                  ({periodSummary.dressMargin.toFixed(0)}%)
+                                </span>
+                              </td>
+                            )}
+                          </tr>
+                          <tr
+                            onClick={() => setSelectedCategory(selectedCategory === 'ប៊ូរ' ? 'all' : 'ប៊ូរ')}
+                            className={`hover:bg-rose-50/50 dark:hover:bg-rose-950/30 cursor-pointer ${
+                              selectedCategory === 'ប៊ូរ' ? 'bg-rose-50/60 dark:bg-rose-950/30' : ''
+                            }`}
+                          >
+                            <td className="py-2 px-3 font-semibold text-rose-900 dark:text-rose-200">
+                              <span className="px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200">
+                                ប៊ូរ (Bow)
+                              </span>
+                            </td>
+                            <td className="py-2 px-2 text-center font-mono-numbers text-stone-700 dark:text-stone-300">
+                              {periodSummary.bowOrders}
+                            </td>
+                            <td className="py-2 px-2 text-center font-mono-numbers font-bold text-rose-800 dark:text-rose-200">
+                              {periodSummary.bowSold} {t('pcs')}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono-numbers font-semibold text-stone-900 dark:text-stone-100">
+                              ${periodSummary.bowRevenue.toFixed(2)}
+                            </td>
+                            {isAdmin && (
+                              <td className="py-2 px-3 text-right font-mono-numbers font-bold text-emerald-700 dark:text-emerald-400">
+                                +${periodSummary.bowProfit.toFixed(2)}
+                                <span className="text-[10px] text-stone-400 font-normal ml-1">
+                                  ({periodSummary.bowMargin.toFixed(0)}%)
+                                </span>
+                              </td>
+                            )}
+                          </tr>
+                        </>
+                      ) : periodSummary.categorySalesList.length === 0 ? (
+                        <tr>
+                          <td colSpan={isAdmin ? 5 : 4} className="py-4 text-center text-stone-400">
+                            No items sold in this period.
+                          </td>
+                        </tr>
+                      ) : (
+                        periodSummary.categorySalesList.map((cat) => (
+                          <tr
+                            key={cat.categoryName}
+                            onClick={() =>
+                              setSelectedCategory(selectedCategory === cat.categoryName ? 'all' : cat.categoryName)
+                            }
+                            className={`hover:bg-stone-50/80 dark:hover:bg-stone-700/40 cursor-pointer ${
+                              selectedCategory === cat.categoryName ? 'bg-rose-50/60 dark:bg-rose-950/30' : ''
+                            }`}
+                          >
+                            <td className="py-2 px-3 font-semibold text-stone-900 dark:text-stone-100">
+                              <span
+                                className={`px-2 py-0.5 rounded ${
+                                  cat.isBow
+                                    ? 'bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                                    : 'bg-stone-100 dark:bg-stone-700 text-stone-800 dark:text-stone-200'
+                                }`}
+                              >
+                                {cat.categoryName}
+                              </span>
+                            </td>
+                            <td className="py-2 px-2 text-center font-mono-numbers text-stone-700 dark:text-stone-300">
+                              {cat.ordersCount}
+                            </td>
+                            <td className="py-2 px-2 text-center font-mono-numbers font-bold text-stone-900 dark:text-stone-100">
+                              {cat.soldQty} {t('pcs')}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono-numbers font-semibold text-stone-900 dark:text-stone-100">
+                              ${cat.revenue.toFixed(2)}
+                            </td>
+                            {isAdmin && (
+                              <td className="py-2 px-3 text-right font-mono-numbers font-bold text-emerald-700 dark:text-emerald-400">
+                                +${cat.profit.toFixed(2)}
+                                <span className="text-[10px] text-stone-400 font-normal ml-1">
+                                  ({cat.margin.toFixed(0)}%)
+                                </span>
+                              </td>
+                            )}
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
@@ -1742,13 +2131,13 @@ export const ReportsView: React.FC = () => {
             <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs">
               <span className="text-emerald-600 dark:text-emerald-400 block text-[11px] font-semibold flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                <span>Dresses Sold ({periodSummary.periodLabel})</span>
+                <span>{t('dress_and_bow_sold')} ({periodSummary.periodLabel})</span>
               </span>
               <span className="text-xl font-bold font-mono-numbers text-emerald-800 dark:text-emerald-300">
-                {categoryScopedSellingOut.reduce((acc, p) => acc + p.soldQty, 0)} pcs
+                {categoryScopedSellingOut.reduce((acc, p) => acc + p.soldQty, 0)} {t('pcs')}
               </span>
-              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block">
-                ${categoryScopedSellingOut.reduce((acc, p) => acc + p.revenue, 0).toFixed(2)} sales
+              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block font-mono-numbers">
+                Dress: {periodSummary.dressSold} · ប៊ូរ: {periodSummary.bowSold} · ${categoryScopedSellingOut.reduce((acc, p) => acc + p.revenue, 0).toFixed(2)}
               </span>
             </div>
           </div>
@@ -2119,18 +2508,93 @@ export const ReportsView: React.FC = () => {
       {/* Tab 4: Profit & Margins Report */}
       {activeReportTab === 'profit' && isAdmin && (
         <div className="space-y-4">
+          {/* Dress vs ប៊ូរ Profit Summary Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-stone-500 dark:text-stone-400 font-semibold text-[11px]">{t('dress_profit')}</span>
+                <span className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200 font-mono text-[10px] font-bold">
+                  {periodSummary.dressSold} {t('pcs')}
+                </span>
+              </div>
+              <div className="text-xl font-bold font-mono-numbers text-emerald-700 dark:text-emerald-400 mt-1">
+                +${periodSummary.dressProfit.toFixed(2)}
+              </div>
+              <div className="text-[10px] text-stone-500 dark:text-stone-400 mt-0.5 font-mono-numbers">
+                Rev: ${periodSummary.dressRevenue.toFixed(2)} · Margin: {periodSummary.dressMargin.toFixed(1)}%
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-stone-800/90 p-3.5 rounded-xl border border-rose-200 dark:border-rose-800/70 shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-rose-700 dark:text-rose-300 font-semibold text-[11px]">{t('bow_profit')}</span>
+                <span className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 font-mono text-[10px] font-bold">
+                  {periodSummary.bowSold} {t('pcs')}
+                </span>
+              </div>
+              <div className="text-xl font-bold font-mono-numbers text-emerald-700 dark:text-emerald-400 mt-1">
+                +${periodSummary.bowProfit.toFixed(2)}
+              </div>
+              <div className="text-[10px] text-stone-500 dark:text-stone-400 mt-0.5 font-mono-numbers">
+                Rev: ${periodSummary.bowRevenue.toFixed(2)} · Margin: {periodSummary.bowMargin.toFixed(1)}%
+              </div>
+            </div>
+
+            <div className="bg-emerald-50 dark:bg-emerald-950/40 p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-emerald-700 dark:text-emerald-300 font-semibold text-[11px]">Total Net Profit</span>
+                <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 font-mono text-[10px] font-bold">
+                  {periodSummary.itemsSold} {t('pcs')}
+                </span>
+              </div>
+              <div className="text-xl font-bold font-mono-numbers text-emerald-800 dark:text-emerald-300 mt-1">
+                +${periodSummary.profit.toFixed(2)}
+              </div>
+              <div className="text-[10px] text-emerald-700 dark:text-emerald-400 mt-0.5 font-mono-numbers">
+                Rev: ${periodSummary.revenue.toFixed(2)} · Margin: {periodSummary.profitMargin.toFixed(1)}%
+              </div>
+            </div>
+          </div>
+
           <div className="bg-white dark:bg-stone-800/90 rounded-xl border border-stone-200 dark:border-stone-700 shadow-xs overflow-hidden">
             <div className="p-4 border-b border-stone-200 dark:border-stone-700 flex items-center justify-between flex-wrap gap-2">
               <div>
-                <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">Profit & Margin Breakdown by Product SKU</h3>
+                <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">Profit &amp; Margin Breakdown by Product SKU</h3>
                 <span className="text-xs text-stone-500 dark:text-stone-400">
                   Calculated for period: {periodSummary.periodLabel}
                   {selectedCategory !== 'all' ? ` · Category: ${selectedCategory}` : ''}
                 </span>
               </div>
-              <span className="text-xs font-mono font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
-                Total Profit: ${periodSummary.profit.toFixed(2)}
-              </span>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="inline-flex rounded-lg border border-stone-200 dark:border-stone-600 bg-stone-50 dark:bg-stone-900 p-0.5 text-[11px]">
+                  {[
+                    { id: 'all', label: `All (${profitReport.length})` },
+                    { id: 'dress', label: `Dress (${profitReport.filter((p) => !p.isBow).length})` },
+                    { id: 'bow', label: `ប៊ូរ (${profitReport.filter((p) => p.isBow).length})` },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setProfitGroupFilter(opt.id as 'all' | 'dress' | 'bow');
+                        setProfitPage(1);
+                      }}
+                      className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                        profitGroupFilter === opt.id
+                          ? 'bg-rose-600 text-white shadow-2xs'
+                          : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <span className="text-xs font-mono font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
+                  Shown Profit: ${filteredProfitReport.reduce((s, p) => s + p.profit, 0).toFixed(2)}
+                </span>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -2138,7 +2602,7 @@ export const ReportsView: React.FC = () => {
                 <thead className="bg-stone-50 dark:bg-stone-900/70 border-b border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 font-semibold">
                   <tr>
                     <th className="py-3 px-4">Product Code</th>
-                    <th className="py-3 px-4">Dress Name</th>
+                    <th className="py-3 px-4">Product Name</th>
                     <th className="py-3 px-4">{t('product_category')}</th>
                     <th className="py-3 px-4 text-center">Quantity Sold</th>
                     <th className="py-3 px-4 text-right">Revenue</th>
@@ -2148,7 +2612,7 @@ export const ReportsView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100 dark:divide-stone-700/70">
-                  {profitReport.length === 0 ? (
+                  {filteredProfitReport.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-stone-400">
                         No sales recorded in the selected period.
@@ -2162,7 +2626,13 @@ export const ReportsView: React.FC = () => {
                           <td className="py-3 px-4 font-mono font-bold text-rose-950 dark:text-rose-300">{p.code}</td>
                           <td className="py-3 px-4 font-medium text-stone-900 dark:text-stone-100">{p.name}</td>
                           <td className="py-3 px-4">
-                            <span className="px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200 text-[11px] font-medium">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                                p.isBow
+                                  ? 'bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                                  : 'bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-200'
+                              }`}
+                            >
                               {p.category}
                             </span>
                           </td>
@@ -2182,7 +2652,7 @@ export const ReportsView: React.FC = () => {
             <PaginationBar
               currentPage={profitPage}
               pageSize={profitPageSize}
-              totalItems={profitReport.length}
+              totalItems={filteredProfitReport.length}
               onPageChange={setProfitPage}
               onPageSizeChange={setProfitPageSize}
             />

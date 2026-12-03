@@ -114,6 +114,12 @@ export const translations = {
     category_breakdown: 'Sales & Profit by Product Category',
     share_of_revenue: 'Revenue Share',
     active_models: 'Models',
+    dress_sold: 'Dress Sold',
+    bow_sold: 'ប៊ូរ Sold',
+    dress_and_bow_sold: 'Dress & ប៊ូរ Sold',
+    dress_profit: 'Dress Profit',
+    bow_profit: 'ប៊ូរ Profit',
+    sales_profit_by_type: 'Sold & Profit Listing (Dress / ប៊ូរ)',
 
     // Login & Validation
     sign_in: 'Sign In',
@@ -243,6 +249,12 @@ export const translations = {
     category_breakdown: 'ការលក់ និងប្រាក់ចំណេញតាមប្រភេទទំនិញ',
     share_of_revenue: 'ភាគរយចំណូល',
     active_models: 'ម៉ូតសរុប',
+    dress_sold: 'រ៉ូបលក់បាន (Dress)',
+    bow_sold: 'ប៊ូរលក់បាន (ប៊ូរ)',
+    dress_and_bow_sold: 'រ៉ូប និងប៊ូរលក់បាន',
+    dress_profit: 'ចំណេញពីរ៉ូប',
+    bow_profit: 'ចំណេញពីប៊ូរ',
+    sales_profit_by_type: 'បញ្ជីការលក់ និងប្រាក់ចំណេញ (រ៉ូប / ប៊ូរ)',
 
     // Login & Validation
     sign_in: 'ចូលប្រើប្រព័ន្ធ',
